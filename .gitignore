@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual Environment
+venv/
+.venv/
+env/
+
+# Environment Variables & Secrets (절대 커밋 금지)
+.env
+.env.*
+!.env.example
+
+# Database / Docker Local Volumes
+pgdata/
+postgres_data/
+*.db
+*.sqlite3
+
+# Local Raw Data / Temp Files / Large Assets
+data/raw/
+data/temp/
+data/cache/
+*.tmp
+*.log
+*.bak
+# PPT/디자인 원본 대용량 파일이 리포지토리를 무겁게 만들면 제외 (필요시 주석 해제)
+# *.psd
+# *.fig
+# *.pptx
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
