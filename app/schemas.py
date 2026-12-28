@@ -1,46 +1,25 @@
-"""/api/chat 요청·응답 스키마 (프론트엔드-백엔드 계약).
+"""/api/chat 요청·응답 형식 (프론트엔드-백엔드 계약).
 
-- 목록 필드는 값이 없어도 null이 아니라 항상 []로 내려간다.
-- 날짜는 "YYYY-MM-DD" 문자열로 직렬화된다.
+- 목록은 값이 없어도 null이 아니라 항상 []로 보낸다.
+- 날짜는 "YYYY-MM-DD" 문자열로 보낸다.
 """
 
 from datetime import date
-from typing import Annotated, Literal
 
-from pydantic import (
-    BaseModel,
-    Field,
-    StringConstraints,
-    computed_field,
-    model_validator,
-)
-
-# javascript: 같은 링크가 화면에 전달되지 않도록 http(s)만 허용한다.
-HttpLink = Annotated[str, StringConstraints(pattern=r"^https?://")]
-Won = Annotated[int, Field(ge=0)]
-# 0 = 오늘 마감. 이미 마감된 항목에는 음수 대신 배지를 만들지 않거나 null을 쓴다.
-DDay = Annotated[int, Field(ge=0)]
-
-# open: 신청 가능 / closed: 마감 / always: 상시 / check_required: 원문 확인 필요
-BenefitStatus = Literal["open", "closed", "always", "check_required"]
-# confirmed: 일정 확정 / always: 상시시험 / check_required: 공식 일정 확인 필요
-ScheduleStatus = Literal["confirmed", "always", "check_required"]
-SourceType = Literal["hrdk_official", "school_rag", "web_search"]
-
-SOURCE_LABELS: dict[SourceType, str] = {
-    "hrdk_official": "[HRDK 공식]",
-    "school_rag": "[학교 공지 RAG]",
-    "web_search": "[실시간 웹 검색]",
-}
+from pydantic import BaseModel, Field
 
 
+# ─────────────────────────────────────────────
+# 요청
+# ─────────────────────────────────────────────
 class ChatRequest(BaseModel):
-    session_id: str | None = Field(default=None, max_length=64)  # 첫 질문은 null
-    message: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
-    ]
+    session_id: str | None = None  # 첫 질문은 null
+    message: str = Field(min_length=1, max_length=1000)
 
 
+# ─────────────────────────────────────────────
+# 응답에 들어가는 카드와 버튼
+# ─────────────────────────────────────────────
 class BenefitCard(BaseModel):
     """교내 혜택 공지 1건."""
 
@@ -48,46 +27,30 @@ class BenefitCard(BaseModel):
     category: str
     title: str
     deadline: str  # "YYYY-MM-DD" | "상시" | "원문 확인 필요"
-    status: BenefitStatus
+    status: str  # open(신청 가능) | closed(마감) | always(상시) | check_required(원문 확인 필요)
     target: str
     benefit: str
     how_to_apply: str
     note: str = ""
-    source_url: HttpLink
+    source_url: str
     updated_at: date
 
 
 class CostCard(BaseModel):
-    """예상 실부담액. 필기·실기처럼 비용이 나뉘면 단계별로 한 장씩 만든다."""
+    """예상 실부담액. make_cost_card()로 만든다."""
 
     item_name: str
-    official_fee: Won
-    # null = 확인 안 됨(계산에서 제외), 0 = 지원 없음
-    school_support: Won | None = None
-    government_support: Won | None = None
+    official_fee: int = Field(ge=0)
+    school_support: int | None = Field(default=None, ge=0)  # null = 확인 안 됨, 0 = 지원 없음
+    government_support: int | None = Field(default=None, ge=0)
     condition: str = ""  # 예: "TOEIC 800점 이상 취득 시"
-
-    @computed_field
-    @property
-    def out_of_pocket(self) -> int:
-        support = (self.school_support or 0) + (self.government_support or 0)
-        return max(self.official_fee - support, 0)
-
-    @computed_field
-    @property
-    def saved_amount(self) -> int:
-        return self.official_fee - self.out_of_pocket
+    out_of_pocket: int = Field(ge=0)  # 실부담액
+    saved_amount: int = Field(ge=0)  # 절약액
 
 
 class DateRange(BaseModel):
     start: date
     end: date
-
-    @model_validator(mode="after")
-    def check_order(self) -> "DateRange":
-        if self.end < self.start:
-            raise ValueError("end는 start보다 빠를 수 없습니다.")
-        return self
 
 
 class ExamRound(BaseModel):
@@ -95,62 +58,89 @@ class ExamRound(BaseModel):
 
     round: str  # 예: "2026년 3회"
     stage: str  # 예: "필기"
-    registration_periods: list[DateRange] = Field(default_factory=list)
+    registration_periods: list[DateRange] = []
     exam_start: date | None = None
     exam_end: date | None = None
     result_date: date | None = None
-    d_day: DDay | None = None  # 접수 마감까지 남은 날, 마감됐으면 null
+    d_day: int | None = Field(default=None, ge=0)  # 접수 마감까지 남은 날, 마감됐으면 null
 
 
 class ExamCard(BaseModel):
     """자격증 시험 일정."""
 
     name: str
-    schedule_status: ScheduleStatus
-    rounds: list[ExamRound] = Field(default_factory=list)
-    source_url: HttpLink
-
-    @model_validator(mode="after")
-    def check_rounds(self) -> "ExamCard":
-        # 확정되지 않은 날짜가 확정 일정처럼 노출되는 것을 막는다.
-        if (self.schedule_status == "confirmed") != bool(self.rounds):
-            raise ValueError("rounds는 confirmed일 때만, 1건 이상 있어야 합니다.")
-        return self
+    schedule_status: str  # confirmed(확정) | always(상시시험) | check_required(확인 필요)
+    rounds: list[ExamRound] = []  # confirmed일 때만 채운다
+    source_url: str
 
 
 class DdayBadge(BaseModel):
-    """마감 전인 교내 혜택의 D-Day. 값은 app/rag.py에서 계산한다."""
+    """마감 전인 교내 혜택의 D-Day."""
 
     benefit_id: str
     deadline: date
-    d_day: DDay
+    d_day: int = Field(ge=0)  # 0 = 오늘 마감
 
 
 class Source(BaseModel):
-    type: SourceType
-    title: str
-    url: HttpLink
+    """출처 배지. make_source()로 만든다."""
 
-    @computed_field
-    @property
-    def label(self) -> str:
-        return SOURCE_LABELS[self.type]
+    type: str  # hrdk_official | school_rag | web_search
+    title: str
+    url: str = Field(pattern="^https?://")
+    label: str
 
 
 class QuickAction(BaseModel):
     label: str  # 버튼에 표시할 문구
-    prompt: str  # 클릭 시 message로 보낼 질문
+    prompt: str  # 클릭하면 message로 보낼 질문
 
 
+# ─────────────────────────────────────────────
+# 응답
+# ─────────────────────────────────────────────
 class ChatResponse(BaseModel):
     session_id: str
     response_id: str
     answer: str
-    benefit_cards: list[BenefitCard] = Field(default_factory=list)
-    cost_cards: list[CostCard] = Field(default_factory=list)
-    exam_cards: list[ExamCard] = Field(default_factory=list)
-    dday_badges: list[DdayBadge] = Field(default_factory=list)
-    sources: list[Source] = Field(default_factory=list)
-    quick_actions: list[QuickAction] = Field(default_factory=list)
-    called_tools: list[str] = Field(default_factory=list)
-    chart_image: str | None = None  # 이미지 URL 또는 base64 data URI
+    benefit_cards: list[BenefitCard] = []
+    cost_cards: list[CostCard] = []
+    exam_cards: list[ExamCard] = []
+    dday_badges: list[DdayBadge] = []
+    sources: list[Source] = []
+    quick_actions: list[QuickAction] = []
+    called_tools: list[str] = []
+    chart_image: str | None = None  # 이미지 URL 또는 base64
+
+
+# ─────────────────────────────────────────────
+# 카드를 만드는 함수
+# ─────────────────────────────────────────────
+def make_cost_card(
+    item_name, official_fee, school_support=None, government_support=None, condition=""
+):
+    """실부담액 = 정식 응시료 - (교내 지원 + 정부 지원). 0원보다 작아지지 않는다."""
+    # 확인되지 않은 지원금(None)은 0원으로 계산한다.
+    support = (school_support or 0) + (government_support or 0)
+    out_of_pocket = max(official_fee - support, 0)
+    return CostCard(
+        item_name=item_name,
+        official_fee=official_fee,
+        school_support=school_support,
+        government_support=government_support,
+        condition=condition,
+        out_of_pocket=out_of_pocket,
+        saved_amount=official_fee - out_of_pocket,
+    )
+
+
+SOURCE_LABELS = {
+    "hrdk_official": "[HRDK 공식]",
+    "school_rag": "[학교 공지 RAG]",
+    "web_search": "[실시간 웹 검색]",
+}
+
+
+def make_source(source_type, title, url):
+    """출처 종류에 맞는 배지 문구를 붙인다."""
+    return Source(type=source_type, title=title, url=url, label=SOURCE_LABELS[source_type])

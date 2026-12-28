@@ -1,25 +1,24 @@
-"""CSV → 임베딩 → campus_benefits 적재 (id 기준 Upsert).
+"""CSV를 임베딩해 campus_benefits 테이블에 넣는다.
 
-사용법: python scripts/ingest_csv.py [--csv 경로] [--force]
-임베딩할 글(제목·분류·본문·관련어)이 바뀐 행만 다시 임베딩한다. 임베딩 모델을 바꿨다면 --force를 쓴다.
+실행: python scripts/ingest_csv.py
+여러 번 실행해도 중복되지 않고, 임베딩할 글이 바뀐 공지만 다시 임베딩한다.
 """
 
-import argparse
 import csv
 import sys
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# app 폴더를 import할 수 있게 프로젝트 폴더를 경로에 추가한다.
+sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from app.config import BASE_DIR
 from app.db import connect, init_db
-from app.rag import ALWAYS, CHECK_REQUIRED, CONTENT_PATTERN, embed, embedding_text
+from app.rag import embed, make_embedding_text, split_content
 
-DEFAULT_CSV = BASE_DIR / "data" / "hongik_sejong_benefits_integrated_2025_2026.csv"
-COLUMNS = ["id", "category", "title", "deadline", "content", "source_url", "updated_at"]
-NO_DATE_DEADLINES = {ALWAYS, CHECK_REQUIRED}
+CSV_PATH = BASE_DIR / "data" / "hongik_sejong_benefits_integrated_2025_2026.csv"
 
+# ON CONFLICT: 같은 id가 이미 있으면 새로 넣지 않고 내용을 고친다.
 UPSERT_SQL = """
 INSERT INTO campus_benefits (
     id, category, title, deadline_text, deadline_date,
@@ -41,89 +40,76 @@ ON CONFLICT (id) DO UPDATE SET
 """
 
 
-def load_rows(path: Path) -> list[dict]:
-    """CSV를 읽고 검사한다. 문제가 하나라도 있으면 적재하지 않는다."""
-    with path.open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames != COLUMNS:
-            raise ValueError(f"컬럼이 다릅니다: {reader.fieldnames}")
-        raw_rows = list(reader)
+def check_row(row):
+    """빈 값이나 잘못된 형식이 있으면 오류를 내고, 마감일을 날짜로 바꾼다."""
+    for column, value in row.items():
+        if not value:
+            raise ValueError(f"{column} 값이 비어 있습니다.")
+    if not row["source_url"].startswith("http"):
+        raise ValueError("source_url이 링크가 아닙니다.")
+    split_content(row["content"])  # 형식이 다르면 오류가 난다.
 
-    rows, errors, seen = [], [], set()
-    for line, raw in enumerate(raw_rows, start=1):
-        if None in raw or any(not (raw[c] or "").strip() for c in COLUMNS):
-            errors.append(f"{line}번째 행: 빈 값이 있거나 열 개수가 다릅니다.")
-            continue
-        row = {c: raw[c].strip() for c in COLUMNS}
-        row["content"] = row["content"].replace("\r\n", "\n")
-        if row["id"] in seen:
-            errors.append(f"{row['id']}: id가 중복됩니다.")
-        seen.add(row["id"])
-        if not CONTENT_PATTERN.fullmatch(row["content"]):
-            errors.append(f"{row['id']}: content 형식이 다릅니다.")
-        if not row["source_url"].startswith(("http://", "https://")):
-            errors.append(f"{row['id']}: source_url이 링크가 아닙니다.")
+    if row["deadline"] in ("상시", "원문 확인 필요"):
+        row["deadline_date"] = None
+    else:
+        row["deadline_date"] = date.fromisoformat(row["deadline"])
+
+
+def load_rows():
+    """CSV를 읽고 검사한다. 잘못된 행이 있으면 DB에 넣기 전에 멈춘다."""
+    # Windows의 줄바꿈(\r\n)은 파일을 읽을 때 자동으로 \n으로 바뀐다.
+    with open(CSV_PATH, encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+
+    ids = set()
+    for row in rows:
         try:
-            row["updated_at"] = date.fromisoformat(row["updated_at"])
-            row["deadline_date"] = (
-                None
-                if row["deadline"] in NO_DATE_DEADLINES
-                else date.fromisoformat(row["deadline"])
-            )
-        except ValueError:
-            errors.append(f"{row['id']}: 날짜 형식이 다릅니다.")
-        rows.append(row)
-
-    if not rows and not errors:
-        errors.append("데이터가 없습니다.")
-    if errors:
-        raise ValueError("CSV 검사 실패\n- " + "\n- ".join(errors))
+            check_row(row)
+        except ValueError as e:
+            raise ValueError(f"{row['id']}: {e}")
+        if row["id"] in ids:
+            raise ValueError(f"{row['id']}: id가 중복됩니다.")
+        ids.add(row["id"])
+        row["embedding_text"] = make_embedding_text(row)
     return rows
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV)
-    parser.add_argument("--force", action="store_true", help="모든 행을 다시 임베딩")
-    args = parser.parse_args()
-
-    try:
-        rows = load_rows(args.csv)
-    except ValueError as error:
-        sys.exit(str(error))
-
-    init_db()
+def add_embeddings(rows):
+    """행마다 벡터를 채운다. 글이 그대로면 DB에 있는 벡터를 다시 쓴다."""
     with connect() as conn:
-        stored = {
-            r["id"]: r
-            for r in conn.execute(
-                "SELECT id, embedding_text, embedding FROM campus_benefits"
-            )
-        }
+        saved = conn.execute(
+            "SELECT id, embedding_text, embedding FROM campus_benefits"
+        ).fetchall()
+    saved_rows = {row["id"]: row for row in saved}
 
-    to_embed = []
+    changed = []
     for row in rows:
-        row["embedding_text"] = embedding_text(row)
-        old = stored.get(row["id"])
-        if old and not args.force and old["embedding_text"] == row["embedding_text"]:
+        old = saved_rows.get(row["id"])
+        if old and old["embedding_text"] == row["embedding_text"]:
             row["embedding"] = old["embedding"]
         else:
-            to_embed.append(row)
+            changed.append(row)
 
-    if to_embed:
-        vectors = embed([row["embedding_text"] for row in to_embed])
-        for row, vector in zip(to_embed, vectors):
+    if changed:
+        vectors = embed([row["embedding_text"] for row in changed])
+        for row, vector in zip(changed, vectors):
             row["embedding"] = vector
+    return len(changed)
+
+
+def main():
+    rows = load_rows()
+    init_db()
+    changed_count = add_embeddings(rows)
 
     with connect() as conn:
         with conn.cursor() as cur:
             cur.executemany(UPSERT_SQL, rows)
         total = conn.execute("SELECT count(*) AS n FROM campus_benefits").fetchone()["n"]
 
-    print(f"CSV {len(rows)}건 적재, 새로 임베딩 {len(to_embed)}건, DB 전체 {total}건")
-    missing = sorted(set(stored) - {r["id"] for r in rows})
-    if missing:
-        print(f"주의: CSV에 없는 {len(missing)}건이 DB에 남아 있습니다: {missing}")
+    print(f"CSV {len(rows)}건 적재, 새로 임베딩 {changed_count}건, DB 전체 {total}건")
+    if total > len(rows):
+        print(f"주의: CSV에 없는 공지 {total - len(rows)}건이 DB에 남아 있습니다.")
 
 
 if __name__ == "__main__":
