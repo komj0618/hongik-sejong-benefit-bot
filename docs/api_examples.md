@@ -27,7 +27,7 @@
 2. D-Day는 `dday_badges`에 있는 값만 표시합니다. 화면에서 직접 계산하지 않습니다.
 3. D-Day 배지가 없는 카드에는 원문 링크(`source_url`)를 눈에 띄게 보여줍니다.
 4. `세종 지원 가능 여부 원문 확인 필요` 문구는 지우거나 줄이지 않습니다.
-5. 공지 링크는 대부분 개별 공지가 아닌 **공지 목록 페이지**로 연결됩니다. 버튼 문구는 "공지 목록에서 확인"처럼 쓰고 제목을 함께 보여 주세요.
+5. 공지 링크는 대부분 개별 공지로 연결됩니다. 다만 주소가 `/notice-undergrad.do`로 끝나면 **공지 목록 페이지**입니다. 이때 버튼 문구는 "공지 목록에서 확인"처럼 쓰고 제목을 함께 보여 주세요.
 6. `answer`에는 `**굵게**`, `- 목록`, 줄바꿈 같은 마크다운이 들어올 수 있습니다. HTML로 바꿀 때는 태그가 그대로 실행되지 않게 처리해 주세요.
 
 ---
@@ -110,7 +110,7 @@
       "benefit": "기숙사 입사, 취약계층 증빙 우대 가능",
       "how_to_apply": "https://sdorm.hongik.ac.kr 1차7/6~12, 외국인7/20~22, 복학8/3~5, 추가8/19~20",
       "note": "결과7/15·7/24·8/7·8/21, 입사8/30~31, 룸메이트8/25 13시~8/26 정오, 서류·보호자 연락처. 공지 목록 번호: 819.",
-      "source_url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "source_url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=153512&noCat=32",
       "updated_at": "2026-12-23"
     },
     {
@@ -123,7 +123,7 @@
       "benefit": "두루암88명·새로암348명 총436명, 기숙사 입사 기회",
       "how_to_apply": "8/19 9:30~8/20 12시 https://sdorm.hongik.ac.kr 1지망 선착순",
       "note": "8/21 13시 결과, 8/22 9:30~8/23 15시 납부, 통금0~5시, 결핵검사3개월 이내, 외국인 홍역2회, 서류·계좌·보호자 연락처. 044-860-2320/2712. 공지 목록 번호: 887.",
-      "source_url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "source_url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=155250&noCat=32",
       "updated_at": "2026-12-23"
     }
   ],
@@ -134,13 +134,13 @@
     {
       "type": "school_rag",
       "title": "2026-2 세종 기숙사 정기모집",
-      "url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=153512&noCat=32",
       "label": "[학교 공지 RAG]"
     },
     {
       "type": "school_rag",
       "title": "2026-2 세종 기숙사 추가모집",
-      "url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=155250&noCat=32",
       "label": "[학교 공지 RAG]"
     }
   ],
@@ -181,7 +181,7 @@
       "benefit": "취재비·장학금·원고료, 봉사시간(본문10시간/포스터15시간 상충)",
       "how_to_apply": "응시원서 작성 후 htidings@gmail.com 또는 서울 Z2 이천득관101 방문, 필기·면접",
       "note": "연4회 잡지 발간, 학기 주1회, 방학 주2회 기초훈련. 포스터 이메일과 본문 상이, 본문 우선. 02-320-1341. 공지 목록 번호: 1043.",
-      "source_url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "source_url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=161072&noCat=514",
       "updated_at": "2026-12-23"
     },
     {
@@ -194,7 +194,7 @@
       "benefit": "가온관 A304 CAD, A306 자유이용실, A307 PC 이용. 가온3층·새움2층 출력, 공학2관 지하1층·학생회관2층 PC 키오스크",
       "how_to_apply": "별도 신청 없이 정해진 시간 이용",
       "note": "12/21~2027/2/26 평일10~16시, 12/21~23 및 2/22~26 9~17시, 주말·공휴일·12/24·1/8·1/15 휴무, 상경관 E204/E508-2 폐쇄. 공지 목록 번호: 1060.",
-      "source_url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "source_url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=161476&noCat=32",
       "updated_at": "2026-12-23"
     }
   ],
@@ -205,13 +205,13 @@
     {
       "type": "school_rag",
       "title": "홍익대학교 영자신문사 Tidings 신입기자 모집",
-      "url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=161072&noCat=514",
       "label": "[학교 공지 RAG]"
     },
     {
       "type": "school_rag",
       "title": "세종 동계방학 전산실습실 및 자유이용실 안내",
-      "url": "https://www.hongik.ac.kr/kr/education/notice-undergrad.do",
+      "url": "https://www.hongik.ac.kr/kr/newscenter/notice.do?mode=view&articleNo=161476&noCat=32",
       "label": "[학교 공지 RAG]"
     }
   ],
