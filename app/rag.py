@@ -1,182 +1,192 @@
-"""임베딩 생성, 교내 혜택 검색, 마감 상태와 D-Day 계산."""
+"""교내 혜택 검색(RAG의 Retrieval 단계).
+
+검색 순서: ① 질문 임베딩 → ② DB에서 유사도 계산 → ③ 글자 겹침 점수 더하기 → ④ 마감 처리
+"""
 
 import re
-from dataclasses import dataclass
 from datetime import date
 
 from openai import OpenAI
 from pgvector import Vector
 
-from app.config import settings
+from app.config import EMBEDDING_DIM, EMBEDDING_MODEL, OPENAI_API_KEY
 from app.db import connect
-from app.schemas import BenefitCard, BenefitStatus
+from app.schemas import BenefitCard
 
-ALWAYS = "상시"
-CHECK_REQUIRED = "원문 확인 필요"
+# 공지에 쓰인 말 → 학생들이 자주 쓰는 말.
+# 임베딩할 글에만 덧붙이고, DB 원문과 화면에는 나타나지 않는다.
+# 수정한 뒤 scripts/ingest_csv.py를 실행하면 관련된 공지만 다시 임베딩된다.
+SYNONYMS = {
+    "TOEIC": ["토익"],
+    "TOEFL": ["토플"],
+    "OPIc": ["오픽"],
+    "IELTS": ["아이엘츠"],
+    "토스": ["토익스피킹"],
+    "응시장학금": ["응시료 지원", "시험비 지원"],
+    "주거안정장학금": ["월세 지원", "주거비 지원"],
+    "전산실습실": ["컴퓨터실", "PC실"],
+    "무선인터넷": ["와이파이"],
+    "통학버스": ["셔틀버스"],
+    "구내서점": ["교재 구매", "책 구입"],
+}
 
-# 공지에 쓰인 표현 → 학생들이 자주 쓰는 표현.
-# 임베딩할 글에만 덧붙이며 DB 원문과 화면에는 나타나지 않는다.
-# 수정한 뒤 scripts/ingest_csv.py를 실행하면 영향을 받는 행만 다시 임베딩된다.
-SYNONYMS: list[tuple[str, tuple[str, ...]]] = [
-    (r"TOEIC", ("토익",)),
-    (r"TOEFL", ("토플",)),
-    (r"OPIc", ("오픽",)),
-    (r"IELTS", ("아이엘츠",)),
-    (r"토스(?!트)", ("토익스피킹",)),
-    (r"응시장학금", ("응시료 지원", "시험비 지원")),
-    (r"주거안정장학금", ("월세 지원", "주거비 지원")),
-    (r"전산실습실", ("컴퓨터실", "PC실")),
-    (r"무선인터넷", ("와이파이",)),
-    (r"통학버스", ("셔틀버스",)),
-    (r"구내서점", ("교재 구매", "책 구입")),
-]
-
-CONTENT_PATTERN = re.compile(
-    r"\[대상\](.*?)\n\[혜택\](.*?)\n\[신청방법\](.*?)\n\[비고\](.*)", re.DOTALL
-)
-# "세종 지원 가능 여부 원문 확인 필요"와 "세종 지원 여부 원문 확인 필요" 등을 함께 찾는다.
-SEJONG_CHECK_PATTERN = re.compile(r"세종 지원\s*(?:가능\s*)?여부 원문 확인 필요")
-
-# 최종 점수 = 코사인 유사도 + KEYWORD_WEIGHT * 질문 글자 겹침 비율(0~1).
-# 짧은 한국어 질문은 임베딩만으로 순위가 흔들려 글자 일치를 함께 본다.
-# 아래 값들은 대표 질문들로 측정해 정했다.
-KEYWORD_WEIGHT = 0.2
-# 마감 공지의 점수가 신청 가능한 공지보다 이만큼 더 높으면 "마감"으로 함께 보여준다.
-CLOSED_MARGIN = 0.05
-# 그때 최고 점수보다 이만큼 이상 뒤처지는 신청 가능 공지는 무관하다고 보고 뺀다.
-UNRELATED_MARGIN = 0.10
-MAX_CLOSED = 2
+# 아래 기준값은 대표 질문들로 검색해 보고 정했다.
+KEYWORD_WEIGHT = 0.2  # 글자 겹침 점수를 얼마나 반영할지
+CLOSED_MARGIN = 0.05  # 마감 공지가 이만큼 더 관련 있으면 "마감"으로 함께 보여준다
+UNRELATED_MARGIN = 0.10  # 이때 1위보다 이만큼 낮은 공지는 관련 없다고 보고 뺀다
+MAX_CLOSED = 2  # 함께 보여줄 마감 공지 수
 
 
-@dataclass(frozen=True)
-class SearchHit:
-    card: BenefitCard
-    similarity: float  # 코사인 유사도
-    score: float  # 순위를 정한 최종 점수
-    deadline_date: date | None
-    d_day: int | None  # 날짜가 있고 마감 전일 때만
-    sejong_check_required: bool
-
-
-def embedding_text(row: dict) -> str:
-    """행 하나를 임베딩할 글로 만든다."""
+# ─────────────────────────────────────────────
+# 1. 임베딩
+# ─────────────────────────────────────────────
+def make_embedding_text(row):
+    """공지 1건을 임베딩할 글로 만든다. 필요하면 관련어를 덧붙인다."""
     text = f"제목: {row['title']}\n분류: {row['category']}\n{row['content']}"
-    extra: list[str] = []
-    for pattern, words in SYNONYMS:
-        if re.search(pattern, text, re.IGNORECASE):
-            extra += [w for w in words if w not in text and w not in extra]
-    return f"{text}\n관련어: {', '.join(extra)}" if extra else text
+    related_words = []
+    for word, synonyms in SYNONYMS.items():
+        if word.lower() in text.lower():
+            for synonym in synonyms:
+                if synonym not in text and synonym not in related_words:
+                    related_words.append(synonym)
+    if related_words:
+        text += "\n관련어: " + ", ".join(related_words)
+    return text
 
 
-def embed(texts: list[str]) -> list[Vector]:
-    # OpenAI 임베딩 API는 한 번에 최대 2,048건을 받는다. 현재 데이터는 약 100건이다.
-    client = OpenAI(api_key=settings.openai_api_key)
+def embed(texts):
+    """글 목록을 벡터 목록으로 바꾼다."""
+    client = OpenAI(api_key=OPENAI_API_KEY)
     response = client.embeddings.create(
-        model=settings.embedding_model,
-        input=texts,
-        dimensions=settings.embedding_dim,
+        model=EMBEDDING_MODEL, input=texts, dimensions=EMBEDDING_DIM
     )
-    vectors = [item.embedding for item in sorted(response.data, key=lambda d: d.index)]
-    if len(vectors) != len(texts) or any(
-        len(v) != settings.embedding_dim for v in vectors
-    ):
-        raise RuntimeError("임베딩 개수나 차원이 예상과 다릅니다.")
-    return [Vector(v) for v in vectors]
+    return [Vector(item.embedding) for item in response.data]
 
 
-def _bigrams(text: str) -> set[str]:
-    """단어별 두 글자 조각. "응시료를"과 "응시료"처럼 조사가 달라도 겹친다."""
+# ─────────────────────────────────────────────
+# 2. 점수 계산과 마감 처리
+# ─────────────────────────────────────────────
+def two_letter_pieces(text):
+    """글을 두 글자씩 자른다. 예: "응시료" → {"응시", "시료"}
+
+    "응시료를"과 "응시료"처럼 조사가 달라도 겹치는 부분을 찾을 수 있다.
+    """
+    pieces = set()
+    for word in re.findall(r"[가-힣a-z0-9]+", text.lower()):
+        for i in range(len(word) - 1):
+            pieces.add(word[i : i + 2])
+    return pieces
+
+
+def keyword_score(question, text):
+    """질문의 두 글자 조각 중 공지에도 있는 비율(0~1)."""
+    question_pieces = two_letter_pieces(question)
+    if not question_pieces:
+        return 0
+    shared = question_pieces & two_letter_pieces(text)
+    return len(shared) / len(question_pieces)
+
+
+def get_status(row, today):
+    """(신청 상태, D-Day)를 구한다. 마감 당일은 신청 가능(D-0)이다."""
+    if row["deadline_date"]:
+        d_day = (row["deadline_date"] - today).days
+        if d_day >= 0:
+            return "open", d_day
+        return "closed", None
+    if row["deadline_text"] == "상시":
+        return "always", None
+    return "check_required", None
+
+
+def select_rows(rows, today):
+    """점수가 높은 순서로 정렬된 공지 중 보여줄 것만 고른다."""
+    available = []
+    closed = []
+    for row in rows:
+        status, _ = get_status(row, today)
+        if status == "closed":
+            closed.append(row)
+        else:
+            available.append(row)
+
+    # 마감 공지는 신청 가능한 공지보다 뚜렷하게 더 관련 있을 때만 보여준다.
+    closed = closed[:MAX_CLOSED]
+    if available:
+        best = available[0]["score"]
+        closed = [row for row in closed if row["score"] >= best + CLOSED_MARGIN]
+
+    # 마감 공지가 1위라면, 점수가 많이 낮은 공지는 관련 없는 것으로 보고 뺀다.
+    if closed:
+        best = closed[0]["score"]
+        available = [row for row in available if row["score"] > best - UNRELATED_MARGIN]
+
+    return sorted(closed + available, key=lambda row: row["score"], reverse=True)
+
+
+# ─────────────────────────────────────────────
+# 3. 검색
+# ─────────────────────────────────────────────
+def split_content(content):
+    """본문을 [대상], [혜택], [신청방법], [비고] 네 부분으로 나눈다."""
+    parts = re.split(r"\[대상\]|\[혜택\]|\[신청방법\]|\[비고\]", content)
+    if len(parts) != 5:  # 맨 앞의 빈 글 1개 + 네 부분
+        raise ValueError("본문이 [대상] [혜택] [신청방법] [비고] 형식이 아닙니다.")
+    return [part.strip() for part in parts[1:]]
+
+
+def needs_sejong_check(content):
+    """세종캠퍼스 지원 여부를 원문에서 확인해야 하는 공지인지 알려준다."""
+    return "세종 지원" in content and "여부 원문 확인 필요" in content
+
+
+def make_result(row, today):
+    """DB에서 읽은 공지 1건을 검색 결과로 만든다."""
+    target, benefit, how_to_apply, note = split_content(row["content"])
+    status, d_day = get_status(row, today)
+    card = BenefitCard(
+        id=row["id"],
+        category=row["category"],
+        title=row["title"],
+        deadline=row["deadline_text"],
+        status=status,
+        target=target,
+        benefit=benefit,
+        how_to_apply=how_to_apply,
+        note=note,
+        source_url=row["source_url"],
+        updated_at=row["updated_at"],
+    )
     return {
-        word[i : i + 2]
-        for word in re.findall(r"[가-힣a-z0-9]+", text.lower())
-        for i in range(len(word) - 1)
+        "card": card,
+        "d_day": d_day,
+        "similarity": row["similarity"],
+        "score": row["score"],
+        "sejong_check_required": needs_sejong_check(row["content"]),
     }
 
 
-def deadline_info(
-    deadline_text: str, deadline_date: date | None, today: date
-) -> tuple[BenefitStatus, int | None]:
-    """(상태, D-Day). 마감 당일은 신청 가능(D-0)으로 본다."""
-    if deadline_date is not None:
-        d_day = (deadline_date - today).days
-        return ("open", d_day) if d_day >= 0 else ("closed", None)
-    return ("always", None) if deadline_text == ALWAYS else ("check_required", None)
-
-
-def _to_hit(row: dict, today: date) -> SearchHit:
-    match = CONTENT_PATTERN.fullmatch(row["content"])
-    if match is None:
-        raise ValueError(f"{row['id']}: content 형식이 다릅니다.")
-    target, benefit, how_to_apply, note = (part.strip() for part in match.groups())
-    status, d_day = deadline_info(row["deadline_text"], row["deadline_date"], today)
-    return SearchHit(
-        card=BenefitCard(
-            id=row["id"],
-            category=row["category"],
-            title=row["title"],
-            deadline=row["deadline_text"],
-            status=status,
-            target=target,
-            benefit=benefit,
-            how_to_apply=how_to_apply,
-            note=note,
-            source_url=row["source_url"],
-            updated_at=row["updated_at"],
-        ),
-        similarity=row["similarity"],
-        score=row["score"],
-        deadline_date=row["deadline_date"],
-        d_day=d_day,
-        sejong_check_required=bool(SEJONG_CHECK_PATTERN.search(row["content"])),
-    )
-
-
-# 데이터가 약 100건이라 조건에 맞는 행을 모두 가져와 점수를 매긴다.
-SEARCH_SQL = """
-SELECT id, category, title, deadline_text, deadline_date, content, source_url,
-       updated_at, embedding_text,
-       1 - (embedding <=> %(query)s::vector) AS similarity
-FROM campus_benefits
-WHERE %(category)s::text IS NULL OR category = %(category)s
-"""
-
-
-def search_campus_benefits(
-    query: str,
-    category: str | None = None,
-    top_k: int = 5,
-    today: date | None = None,
-) -> list[SearchHit]:
-    """질문과 관련 있는 공지를 점수가 높은 순서로 최대 top_k건 반환한다.
-
-    신청 가능한 공지가 기본이다. 마감된 공지가 뚜렷하게 더 관련 있으면
-    엉뚱한 공지로 답하지 않도록 status="closed"로 함께 반환한다.
-    """
+def search_campus_benefits(question, category=None, top_k=5, today=None):
+    """질문과 관련 있는 공지를 점수가 높은 순서로 최대 top_k건 돌려준다."""
     today = today or date.today()
-    query_vector = embed([query])[0]
+
+    # ① 질문을 벡터로 바꾼다.
+    question_vector = embed([question])[0]
+
+    # ② 코사인 유사도를 구한다. 공지가 약 100건이라 모두 가져와 비교한다.
+    sql = "SELECT *, 1 - (embedding <=> %s) AS similarity FROM campus_benefits"
+    params = [question_vector]
+    if category:
+        sql += " WHERE category = %s"
+        params.append(category)
     with connect() as conn:
-        rows = conn.execute(
-            SEARCH_SQL, {"query": query_vector, "category": category}
-        ).fetchall()
+        rows = conn.execute(sql, params).fetchall()
 
-    query_bigrams = _bigrams(query)
+    # ③ 최종 점수 = 유사도 + 0.2 × 글자 겹침 비율
     for row in rows:
-        shared = query_bigrams & _bigrams(row["embedding_text"])
-        overlap = len(shared) / len(query_bigrams) if query_bigrams else 0.0
+        overlap = keyword_score(question, row["embedding_text"])
         row["score"] = row["similarity"] + KEYWORD_WEIGHT * overlap
-    rows.sort(key=lambda r: r["score"], reverse=True)
+    rows.sort(key=lambda row: row["score"], reverse=True)
 
-    def is_closed(row: dict) -> bool:
-        return row["deadline_date"] is not None and row["deadline_date"] < today
-
-    available = [r for r in rows if not is_closed(r)]
-    closed = [r for r in rows if is_closed(r)][:MAX_CLOSED]
-    if available:
-        minimum = available[0]["score"] + CLOSED_MARGIN
-        closed = [r for r in closed if r["score"] >= minimum]
-    if closed:
-        cutoff = closed[0]["score"] - UNRELATED_MARGIN
-        available = [r for r in available if r["score"] > cutoff]
-
-    selected = sorted(closed + available, key=lambda r: r["score"], reverse=True)
-    return [_to_hit(row, today) for row in selected[:top_k]]
+    # ④ 마감 공지를 처리하고 상위 top_k건을 고른다.
+    return [make_result(row, today) for row in select_rows(rows, today)[:top_k]]
