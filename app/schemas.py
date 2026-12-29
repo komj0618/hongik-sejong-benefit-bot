@@ -85,7 +85,7 @@ class DdayBadge(BaseModel):
 class Source(BaseModel):
     """출처 배지. make_source()로 만든다."""
 
-    type: str  # hrdk_official | school_rag | web_search
+    type: str  # hrdk_official | school_rag | web_search | official_site
     title: str
     url: str = Field(pattern="^https?://")
     label: str
@@ -138,6 +138,7 @@ SOURCE_LABELS = {
     "hrdk_official": "[HRDK 공식]",
     "school_rag": "[학교 공지 RAG]",
     "web_search": "[실시간 웹 검색]",
+    "official_site": "[공식 사이트]",  # 공식 공지에서 미리 확인해 둔 내용
 }
 
 

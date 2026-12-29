@@ -13,6 +13,15 @@ from app.schemas import DateRange, ExamCard, ExamRound, make_cost_card, make_sou
 
 QNET_URL = "https://www.q-net.or.kr"
 
+# 청년 국가기술자격 응시료 지원 (2026년 큐넷 공지로 확인). 해가 바뀌면 다시 확인해야 한다.
+YOUTH_SUPPORT_YEAR = 2026
+YOUTH_SUPPORT_RATE = 50  # 퍼센트
+YOUTH_SUPPORT_CONDITION = "만 34세 이하(1991년 이후 출생) · 연 3회까지 · 예산 소진 시 종료 · 2026년 기준"
+YOUTH_SUPPORT_URL = (
+    "https://q-net.or.kr/man004.do?ARTL_SEQ=5251124&BOARD_ID=Q001&gId=&gSite=Q&id=man00402"
+)
+TECHNICAL_GRADES = ["기사", "기능사", "기술사", "기능장"]  # 국가기술자격. 전문자격은 대상이 아니다
+
 # 거의 매주 치르는 상시시험. HRDK 일정표만으로는 구분할 수 없어 직접 적었다.
 ALWAYS_EXAMS = [
     "한식조리기능사", "양식조리기능사", "중식조리기능사", "일식조리기능사",
@@ -76,11 +85,25 @@ def get_exam_info(exam_name, items):
             arguments["year"] = date.today().year
         try:
             text = call_hrdk(HRDK_TOOLS[item], arguments)
-            results[item] = hide_unsure_dates(text) if item == "schedule" else text
+            if item == "schedule":
+                text = hide_unsure_dates(text)
+            if item == "fee":
+                text += describe_costs(make_fee_cards(text))
+            results[item] = text
         except Exception as e:
             print(f"[HRDK 조회 실패] {type(e).__name__}: {e}")
             results[item] = "HRDK 서버에 연결하지 못했습니다."
     return results
+
+
+def describe_costs(cards):
+    """Python이 계산한 실부담액을 모델에게 알려줄 글로 만든다."""
+    text = ""
+    for card in cards:
+        if card.government_support:
+            text += f"\n- {card.item_name}: 청년 지원 {card.government_support:,}원을 받으면 "
+            text += f"예상 실부담액 {card.out_of_pocket:,}원 (조건: {card.condition})"
+    return text
 
 
 def hide_unsure_dates(text):
@@ -115,7 +138,16 @@ def make_fee_cards(text):
     for step, fee in re.findall(r"(\d차) : (\d+)", text):
         if grade in ("기사", "기능사"):  # 산업기사도 HRDK에서는 "기사"로 나온다
             step = {"1차": "필기", "2차": "실기"}.get(step, step)
-        cards.append(make_cost_card(f"{name} {step}", int(fee)))
+        support = None
+        condition = ""
+        if grade in TECHNICAL_GRADES and date.today().year == YOUTH_SUPPORT_YEAR:
+            support = int(fee) * YOUTH_SUPPORT_RATE // 100
+            condition = YOUTH_SUPPORT_CONDITION
+        cards.append(
+            make_cost_card(
+                f"{name} {step}", int(fee), government_support=support, condition=condition
+            )
+        )
     return cards
 
 
@@ -199,6 +231,10 @@ def make_hrdk_cards(exam_results):
             if item == "fee":
                 for card in make_fee_cards(text):
                     cost_cards[card.item_name] = card
+                    if card.government_support:
+                        sources["청년 지원"] = make_source(
+                            "hrdk_official", "청년 국가기술자격 응시료 지원", YOUTH_SUPPORT_URL
+                        )
             if item == "schedule":
                 exam_cards[name] = make_exam_card(text)
     return list(cost_cards.values()), list(exam_cards.values()), list(sources.values())
