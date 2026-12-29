@@ -160,8 +160,8 @@ def make_result(row, today):
     return {
         "card": card,
         "d_day": d_day,
-        "similarity": row["similarity"],
-        "score": row["score"],
+        "similarity": row.get("similarity"),  # 마감일로 찾은 공지에는 점수가 없다
+        "score": row.get("score"),
         "sejong_check_required": needs_sejong_check(row["content"]),
     }
 
@@ -190,3 +190,20 @@ def search_campus_benefits(question, category=None, top_k=5, today=None):
 
     # ④ 마감 공지를 처리하고 상위 top_k건을 고른다.
     return [make_result(row, today) for row in select_rows(rows, today)[:top_k]]
+
+
+def list_open_benefits(category=None, today=None):
+    """마감일이 남은 공지를 마감이 가까운 순서로 모두 돌려준다.
+
+    "지금 신청 가능한 것"은 글의 비슷함이 아니라 날짜로 정해지므로 임베딩을 쓰지 않는다.
+    """
+    today = today or date.today()
+    sql = "SELECT * FROM campus_benefits WHERE deadline_date >= %s"
+    params = [today]
+    if category:
+        sql += " AND category = %s"
+        params.append(category)
+    sql += " ORDER BY deadline_date, id"
+    with connect() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [make_result(row, today) for row in rows]
