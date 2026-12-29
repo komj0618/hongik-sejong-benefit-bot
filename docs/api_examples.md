@@ -234,7 +234,7 @@
 
 질문: "정보처리기사 응시료랑 일정 알려줘" → 응시료 카드, 시험 일정 카드
 
-> **아직 구현 전인 기능입니다.** 응시료와 일정은 2026-12-27에 HRDK에서 조회한 값이고, 전체 회차 중 3회만 넣었습니다. `called_tools`의 이름은 바뀔 수 있습니다.
+> 응시료와 일정은 HRDK에서 조회한 값입니다. 일정은 아직 끝나지 않은 회차만 보내고, 모두 끝났으면 마지막 회차를 보냅니다. 지원금 계산은 아직 구현 전이라 `school_support`와 `government_support`는 `null`입니다.
 
 ```json
 {
@@ -307,7 +307,7 @@
   "sources": [
     {
       "type": "hrdk_official",
-      "title": "정보처리기사 응시수수료·시험일정",
+      "title": "정보처리기사 시험 정보",
       "url": "https://www.q-net.or.kr",
       "label": "[HRDK 공식]"
     }
@@ -319,8 +319,7 @@
     }
   ],
   "called_tools": [
-    "get_exam_fee",
-    "get_exam_schedule"
+    "get_exam_info"
   ],
   "chart_image": null
 }

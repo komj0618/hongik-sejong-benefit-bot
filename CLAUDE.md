@@ -13,7 +13,7 @@
   - 개발·테스트 기본: `gpt-6-luna` / 발표·시연 메인: `gpt-6.1-terra` (`reasoning.effort`: `low` 또는 `medium`) / 백업: `gpt-5.4-mini`, `gpt-4.1-mini`.
   - `gpt-live-*`, `*-healthcare` 모델은 사용하지 않는다.
 - **임베딩:** `text-embedding-3-small` (1,536차원 고정, 적재·질의 동일 모델 사용).
-- **백엔드:** FastAPI (`app/main.py`, `app/schemas.py`, `app/rag.py`, `app/mcp_config.py`, `app/chatbot.py`, `app/prompts.py`).
+- **백엔드:** FastAPI (`app/main.py`, `app/schemas.py`, `app/rag.py`, `app/hrdk.py`, `app/mcp_config.py`, `app/chatbot.py`, `app/prompts.py`).
 - **프론트엔드:** 순수 HTML / CSS / JS (`static/`). 디자인 팀원이 수정하기 쉽도록 빌드 도구(Vite/React 등)를 쓰지 않는다.
 - **벡터 DB:** PostgreSQL + `pgvector` (Docker 컨테이너 `edupgvector`, 볼륨 `vpg`).
   - 로컬 개발 중에는 기존 실행 중인 `edupgvector` 컨테이너(`localhost:5432`, DB `edudb`, User `edu`)를 그대로 사용한다.
@@ -26,11 +26,11 @@
    - `pgvector` 코사인 유사도 검색 + `category` 등 RDB `WHERE` 필터링, Top-K 반환.
    - 데이터는 세종캠퍼스 대상만 수집했으므로 `campus` 컬럼·필터는 두지 않는다. 본문에 `세종 지원 가능 여부 원문 확인 필요`(또는 같은 뜻의 문구)가 있으면 답변에서 그대로 안내한다.
    - `deadline` 기반 `d_day`는 LLM이 계산하지 않고 Python `date.today()` 기준으로 `app/rag.py`에서 정확히 계산해 반환한다.
-2. **외부 MCP (`type: "mcp"`):** `app/mcp_config.py`에 설정으로 분리해 언제든 추가·제거 가능하게 구성.
-   - 기본 엔드포인트(HRDK 데이터Talk, 무인증 Streamable HTTP):
-     - `https://openapi.hrdkorea.or.kr/mcp/qual` (응시수수료·시험일정·합격률)
-     - `https://openapi.hrdkorea.or.kr/mcp/overseas` (해외취업·정착지원금)
-     - `https://openapi.hrdkorea.or.kr/mcp/ncs` (필요 시 활성화)
+2. **외부 MCP:** `get_exam_info` (`type: "function"`)
+   - 우리 서버가 HRDK MCP 서버(무인증 Streamable HTTP)에 직접 요청한다(`app/hrdk.py`). `type: "mcp"`는 쓰지 않는다. 같은 질문 12번에서 평균 16.4초, 최대 74.9초가 걸려 직접 호출(평균 4.0초)로 바꿨다. (`docs/troubleshooting.md` 14번)
+   - 엔드포인트: `https://openapi.hrdkorea.or.kr/mcp/qual` (응시수수료·시험일정·합격률). 주소와 ON/OFF는 `app/mcp_config.py`와 `.env`의 `ENABLE_MCP_HRDK_QUAL`로 관리한다.
+   - 분당 30회 제한이 있어 같은 조회는 하루 동안 저장한 결과를 다시 쓴다.
+   - 해외취업(`mcp/overseas`)은 연수과정 데이터가 조회되지 않아 연결하지 않고 월드잡플러스를 안내한다.
 3. **빌트인 툴:**
    - `web_search`: DB에 없는 최신 공지, 청년 국가기술자격 응시료 50% 지원 등 외부 혜택 검색 (`.ac.kr`, `.go.kr` 등 공식 도메인 우선, `url_citation` 링크 필수 표시).
    - `code_interpreter`: 실부담액·절약액 계산 및 비교 차트 생성 (단순 응답에서는 호출하지 않고 계산/비교가 필요할 때만 활용).
@@ -56,7 +56,8 @@
 │   ├── db.py            # psycopg 커넥션 및 pgvector 등록
 │   ├── schemas.py       # API 요청/응답 Pydantic 스키마 (프론트-백엔드 계약)
 │   ├── rag.py           # 임베딩 생성, 하이브리드 검색(WHERE + cosine similarity), D-Day 계산
-│   ├── mcp_config.py    # 외부 MCP 도구 등록 목록 (환경변수로 ON/OFF 가능)
+│   ├── hrdk.py          # HRDK MCP 조회, 응시료·시험 일정 카드 생성
+│   ├── mcp_config.py    # 외부 MCP 서버 주소 (환경변수로 ON/OFF 가능)
 │   ├── chatbot.py       # Responses API Orchestrator, 멀티턴, 도구 호출 파싱, 로깅
 │   └── prompts.py       # 시스템 프롬프트 (캠퍼스 교차지원 경고, 출처 배지·버튼 생성 규칙)
 ├── scripts/
