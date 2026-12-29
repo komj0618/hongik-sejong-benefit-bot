@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app.config import OPENAI_API_KEY, OPENAI_MODEL, REASONING_EFFORT
 from app.db import connect
 from app.prompts import make_instructions
-from app.rag import search_campus_benefits
+from app.rag import list_open_benefits, search_campus_benefits
 from app.schemas import ChatResponse, DdayBadge, QuickAction, make_source
 
 MAX_TOOL_ROUNDS = 3  # 도구를 끝없이 부르지 않게 막는다
@@ -42,7 +42,27 @@ TOOLS = [
             "required": ["question", "category"],
             "additionalProperties": False,
         },
-    }
+    },
+    {
+        "type": "function",
+        "name": "list_open_benefits",
+        "description": "마감일이 남은 교내 혜택을 마감이 가까운 순서로 모두 가져온다. "
+        "'지금 신청 가능한 장학금', '마감 임박한 혜택'처럼 신청 가능한 목록을 물을 때 쓴다.",
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": ["string", "null"],
+                    "enum": ["교내_장학", "교내_비교과", "교내_복지", None],
+                    "description": "장학금, 비교과, 복지 중 하나만 물었을 때 고른다. "
+                    "그 밖에는 null.",
+                },
+            },
+            "required": ["category"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 # 대화별로 기억할 내용. 서버를 다시 시작하면 지워진다.
@@ -61,13 +81,19 @@ class ModelAnswer(BaseModel):
 # ─────────────────────────────────────────────
 # 1. 도구 실행
 # ─────────────────────────────────────────────
-def run_search(arguments, found):
-    """모델이 요청한 검색을 실행한다. 찾은 공지는 found에 모아 두고, 모델에게는 글자로 돌려준다."""
+def run_tool(name, arguments, found):
+    """모델이 요청한 도구를 실행한다. 찾은 공지는 found에 모아 두고, 모델에게는 글자로 돌려준다."""
     args = json.loads(arguments)
-    results = search_campus_benefits(args["question"])
-    if args["category"]:
-        # 모델이 분류를 잘못 골라도 정답을 놓치지 않게, 전체 검색에 분류 검색을 더한다.
-        results += search_campus_benefits(args["question"], args["category"])
+    if name == "list_open_benefits":
+        results = list_open_benefits(args["category"])
+        if not results and args["category"]:
+            # 복지처럼 마감일 없이 늘 이용하는 분류는 그 분류의 공지를 검색해서 보여준다.
+            results = search_campus_benefits("이용 가능한 혜택", args["category"])
+    else:
+        results = search_campus_benefits(args["question"])
+        if args["category"]:
+            # 모델이 분류를 잘못 골라도 정답을 놓치지 않게, 전체 검색에 분류 검색을 더한다.
+            results += search_campus_benefits(args["question"], args["category"])
 
     items = []
     added_ids = []
@@ -115,7 +141,7 @@ def ask_model(message, previous_response_id, found):
                     {
                         "type": "function_call_output",
                         "call_id": item.call_id,
-                        "output": run_search(item.arguments, found),
+                        "output": run_tool(item.name, item.arguments, found),
                     }
                 )
                 if item.name not in called_tools:
@@ -175,6 +201,12 @@ def chat(message, session_id=None):
     for benefit_id in model_answer.benefit_ids:
         if benefit_id in found and benefit_id not in benefit_ids:
             benefit_ids.append(benefit_id)
+    if "list_open_benefits" in called_tools:
+        # 신청 가능한 목록은 마감이 가까운 순서로 보여준다. 마감일이 없는 공지는 뒤로 보낸다.
+        with_deadline = [i for i in benefit_ids if found[i]["d_day"] is not None]
+        without_deadline = [i for i in benefit_ids if found[i]["d_day"] is None]
+        with_deadline.sort(key=lambda i: found[i]["d_day"])
+        benefit_ids = with_deadline + without_deadline
     cards = [found[benefit_id]["card"] for benefit_id in benefit_ids]
 
     dday_badges = []
