@@ -13,7 +13,8 @@ from app.hrdk import get_exam_info, make_hrdk_cards
 from app.mcp_config import HRDK_QUAL_ENABLED
 from app.prompts import make_instructions
 from app.rag import list_open_benefits, search_campus_benefits
-from app.schemas import ChatResponse, DdayBadge, QuickAction, make_source
+from app.schemas import ChatResponse, DdayBadge, QuickAction, make_cost_card, make_source
+from app.web_search import is_found_amount, search_web
 
 MAX_TOOL_ROUNDS = 3  # 도구를 끝없이 부르지 않게 막는다
 SEJONG_NOTICE = "세종 지원 가능 여부 원문 확인 필요"
@@ -90,6 +91,71 @@ EXAM_TOOL = {
         "additionalProperties": False,
     },
 }
+WEB_TOOLS = [
+    {
+        "type": "function",
+        "name": "search_web",
+        "description": "공식 사이트를 웹에서 검색한다. HRDK에 없는 시험(토익, 오픽, 컴퓨터활용능력, "
+        "SQLD, 한국사 등)의 정식 응시료나, 정부·지자체 지원처럼 학교 밖의 정보를 찾을 때 쓴다.",
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "검색할 내용. 예: '토익 정기시험 정식 응시료'",
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "type": "function",
+        "name": "calculate_cost",
+        "description": "search_web으로 찾은 정식 응시료에서 학교 지원금을 뺀 예상 실부담액을 계산한다. "
+        "get_exam_info로 조회한 시험은 이미 계산되어 있으므로 쓰지 않는다.",
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "item_name": {"type": "string", "description": "시험 이름. 예: '토익'"},
+                "official_fee": {"type": "integer", "description": "정식 응시료(원)"},
+                "cases": {
+                    "type": "array",
+                    "description": "공지에 적힌 이 시험의 지원 구간을 모두 넣는다. "
+                    "예: 700/800/900점 2/3/4만원이면 구간 3개",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "min_score": {
+                                "type": ["integer", "null"],
+                                "description": "이 구간의 최저 점수. IH처럼 숫자가 아니면 null",
+                            },
+                            "school_support": {
+                                "type": "integer",
+                                "description": "이 구간의 학교 지원금(원)",
+                            },
+                            "condition": {
+                                "type": "string",
+                                "description": "점수 조건만 짧게. 예: 'TOEIC 800점 이상 취득 시'",
+                            },
+                        },
+                        "required": ["min_score", "school_support", "condition"],
+                        "additionalProperties": False,
+                    },
+                },
+                "my_score": {
+                    "type": ["integer", "null"],
+                    "description": "학생이 말한 점수. 말하지 않았거나 숫자가 아니면 null",
+                },
+            },
+            "required": ["item_name", "official_fee", "cases", "my_score"],
+            "additionalProperties": False,
+        },
+    },
+]
+TOOLS += WEB_TOOLS
 if HRDK_QUAL_ENABLED:
     TOOLS.append(EXAM_TOOL)
 
@@ -109,16 +175,54 @@ class ModelAnswer(BaseModel):
 # ─────────────────────────────────────────────
 # 1. 도구 실행
 # ─────────────────────────────────────────────
-def run_tool(name, arguments, found, exam_results):
+def choose_cases(cases, my_score):
+    """학생의 점수에 맞는 지원 구간 하나를 고른다. 점수를 모르면 모든 구간을 돌려준다.
+
+    모델에게 맡겼더니 750점을 "700점 이상" 구간에서 빠뜨려서 Python이 고른다.
+    """
+    if my_score is None or any(case["min_score"] is None for case in cases):
+        return cases
+    passed = [case for case in cases if my_score >= case["min_score"]]
+    if not passed:
+        return [{"school_support": 0, "condition": f"{my_score}점은 지원 기준에 미달"}]
+    return [max(passed, key=lambda case: case["min_score"])]
+
+
+def run_tool(name, arguments, found, collected):
     """모델이 요청한 도구를 실행하고 결과를 글자로 돌려준다.
 
-    카드를 만들 때 쓰도록 찾은 공지는 found에, 시험 정보는 exam_results에 모아 둔다.
+    카드를 만들 때 쓰도록 찾은 공지는 found에, 나머지 결과는 collected에 모아 둔다.
     """
     args = json.loads(arguments)
     if name == "get_exam_info":
         results = get_exam_info(args["exam_name"], args["items"])
-        exam_results.append(results)
+        collected["exams"].append(results)
         return json.dumps(results, ensure_ascii=False)
+
+    if name == "search_web":
+        try:
+            result = search_web(args["query"])
+        except Exception as e:
+            print(f"[웹 검색 실패] {type(e).__name__}: {e}")
+            return "웹 검색에 실패했습니다."
+        collected["web_sources"] += result["sources"]
+        return result["text"]
+
+    if name == "calculate_cost":
+        # 모델이 기억으로 만든 금액이 아니라 웹에서 찾은 금액일 때만 계산한다.
+        if not is_found_amount(args["official_fee"]):
+            return "웹에서 찾은 금액이 아니라서 계산하지 않았습니다. search_web으로 먼저 찾으세요."
+        cards = []
+        for case in choose_cases(args["cases"], args["my_score"]):
+            card = make_cost_card(
+                args["item_name"],
+                args["official_fee"],
+                school_support=case["school_support"],
+                condition=case["condition"],
+            )
+            cards.append(card.model_dump())
+            collected["cost_cards"].append(card)
+        return json.dumps(cards, ensure_ascii=False)
 
     if name == "list_open_benefits":
         results = list_open_benefits(args["category"])
@@ -149,7 +253,7 @@ def run_tool(name, arguments, found, exam_results):
 # ─────────────────────────────────────────────
 # 2. 모델에게 묻기
 # ─────────────────────────────────────────────
-def ask_model(message, previous_response_id, found, exam_results):
+def ask_model(message, previous_response_id, found, collected):
     """도구 호출이 끝날 때까지 모델과 주고받는다. (마지막 응답, 사용한 도구 이름)을 돌려준다."""
     client = OpenAI(api_key=OPENAI_API_KEY, timeout=30, max_retries=1)
     next_input = [{"role": "user", "content": message}]
@@ -177,7 +281,7 @@ def ask_model(message, previous_response_id, found, exam_results):
                     {
                         "type": "function_call_output",
                         "call_id": item.call_id,
-                        "output": run_tool(item.name, item.arguments, found, exam_results),
+                        "output": run_tool(item.name, item.arguments, found, collected),
                     }
                 )
                 if item.name not in called_tools:
@@ -228,8 +332,8 @@ def chat(message, session_id=None):
     session = sessions.get(session_id, {"response_id": None, "found": {}})
     found = dict(session["found"])  # 앞에서 찾은 공지도 이어서 쓸 수 있게 복사한다
 
-    exam_results = []
-    response, called_tools = ask_model(message, session["response_id"], found, exam_results)
+    collected = {"exams": [], "web_sources": [], "cost_cards": []}
+    response, called_tools = ask_model(message, session["response_id"], found, collected)
     model_answer = response.output_parsed
     sessions[session_id] = {"response_id": response.id, "found": found}
 
@@ -253,7 +357,7 @@ def chat(message, session_id=None):
             dday_badges.append(DdayBadge(benefit_id=card.id, deadline=card.deadline, d_day=d_day))
 
     try:
-        cost_cards, exam_cards, hrdk_sources = make_hrdk_cards(exam_results)
+        cost_cards, exam_cards, hrdk_sources = make_hrdk_cards(collected["exams"])
     except Exception as e:  # HRDK 응답 형식이 바뀌어도 설명은 보낸다
         print(f"[HRDK 카드 만들기 실패] {type(e).__name__}: {e}")
         cost_cards, exam_cards, hrdk_sources = [], [], []
@@ -270,10 +374,10 @@ def chat(message, session_id=None):
         response_id=response.id,
         answer=answer,
         benefit_cards=cards,
-        cost_cards=cost_cards,
+        cost_cards=cost_cards + collected["cost_cards"],
         exam_cards=exam_cards,
         dday_badges=dday_badges,
-        sources=school_sources + hrdk_sources,
+        sources=school_sources + hrdk_sources + collected["web_sources"],
         quick_actions=model_answer.quick_actions,
         called_tools=called_tools,
     )

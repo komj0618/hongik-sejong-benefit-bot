@@ -13,7 +13,7 @@
   - 개발·테스트 기본: `gpt-6-luna` / 발표·시연 메인: `gpt-6.1-terra` (`reasoning.effort`: `low` 또는 `medium`) / 백업: `gpt-5.4-mini`, `gpt-4.1-mini`.
   - `gpt-live-*`, `*-healthcare` 모델은 사용하지 않는다.
 - **임베딩:** `text-embedding-3-small` (1,536차원 고정, 적재·질의 동일 모델 사용).
-- **백엔드:** FastAPI (`app/main.py`, `app/schemas.py`, `app/rag.py`, `app/hrdk.py`, `app/mcp_config.py`, `app/chatbot.py`, `app/prompts.py`).
+- **백엔드:** FastAPI (`app/main.py`, `app/schemas.py`, `app/rag.py`, `app/hrdk.py`, `app/web_search.py`, `app/mcp_config.py`, `app/chatbot.py`, `app/prompts.py`).
 - **프론트엔드:** 순수 HTML / CSS / JS (`static/`). 디자인 팀원이 수정하기 쉽도록 빌드 도구(Vite/React 등)를 쓰지 않는다.
 - **벡터 DB:** PostgreSQL + `pgvector` (Docker 컨테이너 `edupgvector`, 볼륨 `vpg`).
   - 로컬 개발 중에는 기존 실행 중인 `edupgvector` 컨테이너(`localhost:5432`, DB `edudb`, User `edu`)를 그대로 사용한다.
@@ -32,8 +32,8 @@
    - 분당 30회 제한이 있어 같은 조회는 하루 동안 저장한 결과를 다시 쓴다.
    - 해외취업(`mcp/overseas`)은 연수과정 데이터가 조회되지 않아 연결하지 않고 월드잡플러스를 안내한다.
 3. **빌트인 툴:**
-   - `web_search`: DB에 없는 최신 공지, 청년 국가기술자격 응시료 50% 지원 등 외부 혜택 검색 (`.ac.kr`, `.go.kr` 등 공식 도메인 우선, `url_citation` 링크 필수 표시).
-   - `code_interpreter`: 실부담액·절약액 계산 및 비교 차트 생성 (단순 응답에서는 호출하지 않고 계산/비교가 필요할 때만 활용).
+   - `web_search`: `app/web_search.py`의 `search_web` 함수 안에서만 부른다. 자주 묻는 시험(토익·컴활·워드)의 응시료는 공식 공지로 확인한 값을 저장해 쓴다. DB에 없는 최신 공지, 청년 국가기술자격 응시료 50% 지원 등 외부 혜택 검색 (`.ac.kr`, `.go.kr` 등 공식 도메인 우선, `url_citation` 링크 필수 표시).
+   - 실부담액은 `calculate_cost`(`app/chatbot.py`)와 `app/hrdk.py`에서 Python으로 계산한다. 비교 차트(`code_interpreter`)는 필요할 때 추가한다.
 
 ## 4. 백엔드-프론트엔드 API 계약 (`app/schemas.py`)
 `/api/chat` 응답은 단순 텍스트가 아닌 아래 구조화된 JSON으로 반환해, 디자인 팀원이 `static/`에서 카드·배지·유도 버튼을 자유롭게 렌더링할 수 있게 한다.
@@ -41,7 +41,7 @@
 - `answer`: 마크다운/텍스트 본문 답변
 - `cost_cards`: 예상 지원금·실부담액 비교 카드 배열 (항목명, 정식 비용, 교내/정부 지원, 실부담액, 절약액)
 - `dday_badges`: 마감일 및 Python 계산 `d_day` 배지 배열
-- `sources`: 출처 구분 배지(`[HRDK 공식]` / `[학교 공지 RAG]` / `[실시간 웹 검색]`) + 클릭 가능한 원문 URL
+- `sources`: 출처 구분 배지(`[HRDK 공식]` / `[학교 공지 RAG]` / `[실시간 웹 검색]` / `[공식 사이트]`) + 클릭 가능한 원문 URL
 - `quick_actions`: 답변 하단에 표시할 다음 액션 유도 버튼 배열 (라벨, 클릭 시 전송할 프롬프트)
 - `called_tools`: 이번 턴에 호출된 도구 목록
 - `chart_image`: (선택) 비교 차트 이미지 URL 또는 base64
@@ -57,6 +57,7 @@
 │   ├── schemas.py       # API 요청/응답 Pydantic 스키마 (프론트-백엔드 계약)
 │   ├── rag.py           # 임베딩 생성, 하이브리드 검색(WHERE + cosine similarity), D-Day 계산
 │   ├── hrdk.py          # HRDK MCP 조회, 응시료·시험 일정 카드 생성
+│   ├── web_search.py    # 공식 사이트 웹 검색, 확인해 둔 응시료
 │   ├── mcp_config.py    # 외부 MCP 서버 주소 (환경변수로 ON/OFF 가능)
 │   ├── chatbot.py       # Responses API Orchestrator, 멀티턴, 도구 호출 파싱, 로깅
 │   └── prompts.py       # 시스템 프롬프트 (캠퍼스 교차지원 경고, 출처 배지·버튼 생성 규칙)
