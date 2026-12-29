@@ -5,7 +5,7 @@
 // 1. 설정
 // ─────────────────────────────────────────────
 // true: 예시 답변(mock.js) 사용 / false: 실제 서버(/api/chat) 사용
-const USE_MOCK = true;
+const USE_MOCK = false;
 
 const BOT_NAME = "홍이";
 const PLACEHOLDER = "혜택에 대해 물어보세요";
