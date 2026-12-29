@@ -39,6 +39,7 @@ RULES = """
 
 [학교 밖의 혜택]
 - 국가장학금, 정부·지자체 청년 지원처럼 학교 공지에 없는 혜택은 search_web으로 찾는다. 학교 혜택을 묻는 질문에는 쓰지 않는다.
+- 국가장학금의 신청 기간이나 신청 가능 여부를 물으면 search_campus_benefits("국가장학금 신청 기간")와 search_web("{semester} 국가장학금 신청 기간")을 함께 쓴다. 학기를 따로 말하지 않았으면 {semester} 기준으로 답한다. 지난 학기 일정만 보고 마감됐다고 하지 않는다.
 
 [답변 작성]
 - answer: 쉬운 한국어 존댓말로 2~5문장. 결론부터 말한다. 여러 혜택을 안내할 때는 혜택마다 목록 한 줄로 쓴다. 꾸밀 때는 **굵게**와 "- 목록"만 쓴다.
@@ -50,6 +51,19 @@ RULES = """
 """
 
 
+def get_scholarship_semester(today):
+    """지금 신청을 받거나 곧 받을 국가장학금의 학기를 돌려준다.
+
+    1학기는 전년도 11월~3월, 2학기는 5월~9월에 신청을 받는다.
+    """
+    if today.month >= 10:
+        return f"{today.year + 1}학년도 1학기"
+    if today.month <= 3:
+        return f"{today.year}학년도 1학기"
+    return f"{today.year}학년도 2학기"
+
+
 def make_instructions():
-    """오늘 날짜를 넣은 규칙을 돌려준다."""
-    return RULES.format(today=date.today())
+    """오늘 날짜와 국가장학금 학기를 넣은 규칙을 돌려준다."""
+    today = date.today()
+    return RULES.format(today=today, semester=get_scholarship_semester(today))
