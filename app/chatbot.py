@@ -1,0 +1,203 @@
+"""챗봇: 질문 → 도구 호출(검색) → 답변 → 화면에 보낼 카드 만들기."""
+
+import json
+import time
+import uuid
+
+from openai import OpenAI
+from pydantic import BaseModel
+
+from app.config import OPENAI_API_KEY, OPENAI_MODEL, REASONING_EFFORT
+from app.db import connect
+from app.prompts import make_instructions
+from app.rag import search_campus_benefits
+from app.schemas import ChatResponse, DdayBadge, QuickAction, make_source
+
+MAX_TOOL_ROUNDS = 3  # 도구를 끝없이 부르지 않게 막는다
+SEJONG_NOTICE = "세종 지원 가능 여부 원문 확인 필요"
+
+# 모델에게 알려줄 도구 설명
+TOOLS = [
+    {
+        "type": "function",
+        "name": "search_campus_benefits",
+        "description": "세종캠퍼스 교내 혜택(장학금, 비교과, 복지) 공지를 검색한다.",
+        "strict": True,  # 아래 형식에 맞는 인자만 만들게 한다
+        "parameters": {
+            "type": "object",
+            "properties": {
+                # 학교 이름 같은 말이 섞이면 정답 공지의 순위가 밀린다. (docs/troubleshooting.md 9번)
+                "question": {
+                    "type": "string",
+                    "description": "찾을 혜택의 핵심어 2~4개. 학교 이름과 '혜택', '공지', "
+                    "'안내', '신청 방법' 같은 일반적인 말은 넣지 않는다. 예: '토익 응시료 지원'",
+                },
+                "category": {
+                    "type": ["string", "null"],
+                    "enum": ["교내_장학", "교내_비교과", "교내_복지", None],
+                    "description": "'복지 혜택 알려줘'처럼 분류 전체를 물을 때만 고른다. "
+                    "구체적인 혜택을 찾을 때는 null.",
+                },
+            },
+            "required": ["question", "category"],
+            "additionalProperties": False,
+        },
+    }
+]
+
+# 대화별로 기억할 내용. 서버를 다시 시작하면 지워진다.
+# 예: {"대화 번호": {"response_id": "resp_...", "found": {"공지 id": 검색 결과}}}
+sessions = {}
+
+
+class ModelAnswer(BaseModel):
+    """모델이 채울 답변 양식. 공지 내용은 id만 받고 카드는 DB 값으로 만든다."""
+
+    answer: str
+    benefit_ids: list[str]
+    quick_actions: list[QuickAction]
+
+
+# ─────────────────────────────────────────────
+# 1. 도구 실행
+# ─────────────────────────────────────────────
+def run_search(arguments, found):
+    """모델이 요청한 검색을 실행한다. 찾은 공지는 found에 모아 두고, 모델에게는 글자로 돌려준다."""
+    args = json.loads(arguments)
+    results = search_campus_benefits(args["question"])
+    if args["category"]:
+        # 모델이 분류를 잘못 골라도 정답을 놓치지 않게, 전체 검색에 분류 검색을 더한다.
+        results += search_campus_benefits(args["question"], args["category"])
+
+    items = []
+    added_ids = []
+    for result in results:
+        card = result["card"]
+        if card.id in added_ids:  # 두 검색에 모두 나온 공지는 한 번만 넣는다
+            continue
+        added_ids.append(card.id)
+        found[card.id] = result
+        item = card.model_dump(mode="json")  # 날짜를 글자로 바꾼 딕셔너리
+        item["d_day"] = result["d_day"]
+        item["sejong_check_required"] = result["sejong_check_required"]
+        items.append(item)
+    return json.dumps(items, ensure_ascii=False)
+
+
+# ─────────────────────────────────────────────
+# 2. 모델에게 묻기
+# ─────────────────────────────────────────────
+def ask_model(message, previous_response_id, found):
+    """도구 호출이 끝날 때까지 모델과 주고받는다. (마지막 응답, 사용한 도구 이름)을 돌려준다."""
+    client = OpenAI(api_key=OPENAI_API_KEY, timeout=30, max_retries=1)
+    next_input = [{"role": "user", "content": message}]
+    called_tools = []
+
+    for round_number in range(MAX_TOOL_ROUNDS + 1):
+        # parse: create와 같지만 답변을 text_format에 정한 양식으로 받는다.
+        response = client.responses.parse(
+            model=OPENAI_MODEL,
+            reasoning={"effort": REASONING_EFFORT},
+            instructions=make_instructions(),
+            input=next_input,
+            previous_response_id=previous_response_id,  # 앞의 대화에 이어서 묻는다
+            tools=TOOLS,
+            # 마지막 차례에는 도구를 못 쓰게 해서 반드시 답변을 받는다.
+            tool_choice="none" if round_number == MAX_TOOL_ROUNDS else "auto",
+            text_format=ModelAnswer,
+        )
+
+        # 도구 실행 결과를 모아 다음 차례에 보낸다.
+        next_input = []
+        for item in response.output:
+            if item.type == "function_call":
+                next_input.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": item.call_id,
+                        "output": run_search(item.arguments, found),
+                    }
+                )
+                if item.name not in called_tools:
+                    called_tools.append(item.name)
+        if not next_input:  # 도구를 부르지 않았으면 답변이 완성된 것이다
+            break
+        previous_response_id = response.id
+
+    if response.output_parsed is None:  # 모델이 답변을 거부한 경우
+        raise ValueError("모델이 양식에 맞는 답변을 주지 않았습니다.")
+    return response, called_tools
+
+
+# ─────────────────────────────────────────────
+# 3. 로그 저장
+# ─────────────────────────────────────────────
+def save_log(question, result, response_ms):
+    """질문과 답변을 chat_logs에 저장한다. 저장에 실패해도 답변은 그대로 보낸다."""
+    try:
+        with connect() as conn:
+            conn.execute(
+                """INSERT INTO chat_logs
+                   (session_id, response_id, question, answer, called_tools, response_ms)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (
+                    result.session_id,
+                    result.response_id,
+                    question,
+                    result.answer,
+                    result.called_tools,
+                    response_ms,
+                ),
+            )
+    except Exception as e:
+        print(f"[로그 저장 실패] {type(e).__name__}: {e}")
+
+
+# ─────────────────────────────────────────────
+# 4. 전체 흐름
+# ─────────────────────────────────────────────
+def chat(message, session_id=None):
+    """질문 하나에 답한다."""
+    start = time.time()
+
+    # 처음 온 질문이거나 모르는 대화 번호면 새 대화를 시작한다.
+    if session_id not in sessions:
+        session_id = str(uuid.uuid4())
+    session = sessions.get(session_id, {"response_id": None, "found": {}})
+    found = dict(session["found"])  # 앞에서 찾은 공지도 이어서 쓸 수 있게 복사한다
+
+    response, called_tools = ask_model(message, session["response_id"], found)
+    model_answer = response.output_parsed
+    sessions[session_id] = {"response_id": response.id, "found": found}
+
+    # 모델이 고른 공지로 카드를 만든다. 검색한 적 없는 id와 중복은 버린다.
+    benefit_ids = []
+    for benefit_id in model_answer.benefit_ids:
+        if benefit_id in found and benefit_id not in benefit_ids:
+            benefit_ids.append(benefit_id)
+    cards = [found[benefit_id]["card"] for benefit_id in benefit_ids]
+
+    dday_badges = []
+    for card in cards:
+        d_day = found[card.id]["d_day"]
+        if d_day is not None:
+            dday_badges.append(DdayBadge(benefit_id=card.id, deadline=card.deadline, d_day=d_day))
+
+    # 모델이 세종 확인 문구를 빠뜨리면 여기서 붙인다.
+    answer = model_answer.answer
+    check_titles = [card.title for card in cards if found[card.id]["sejong_check_required"]]
+    if check_titles and SEJONG_NOTICE not in answer:
+        answer += f"\n\n**{', '.join(check_titles)}**: {SEJONG_NOTICE}"
+
+    result = ChatResponse(
+        session_id=session_id,
+        response_id=response.id,
+        answer=answer,
+        benefit_cards=cards,
+        dday_badges=dday_badges,
+        sources=[make_source("school_rag", card.title, card.source_url) for card in cards],
+        quick_actions=model_answer.quick_actions,
+        called_tools=called_tools,
+    )
+    save_log(message, result, round((time.time() - start) * 1000))
+    return result
