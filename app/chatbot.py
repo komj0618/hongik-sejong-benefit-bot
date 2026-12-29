@@ -9,6 +9,8 @@ from pydantic import BaseModel
 
 from app.config import OPENAI_API_KEY, OPENAI_MODEL, REASONING_EFFORT
 from app.db import connect
+from app.hrdk import get_exam_info, make_hrdk_cards
+from app.mcp_config import HRDK_QUAL_ENABLED
 from app.prompts import make_instructions
 from app.rag import list_open_benefits, search_campus_benefits
 from app.schemas import ChatResponse, DdayBadge, QuickAction, make_source
@@ -21,7 +23,8 @@ TOOLS = [
     {
         "type": "function",
         "name": "search_campus_benefits",
-        "description": "세종캠퍼스 교내 혜택(장학금, 비교과, 복지) 공지를 검색한다.",
+        "description": "세종캠퍼스 교내 혜택(장학금, 비교과, 복지) 공지를 검색한다. "
+        "자격증의 정식 응시료, 시험 일정, 합격률은 여기에 없다.",
         "strict": True,  # 아래 형식에 맞는 인자만 만들게 한다
         "parameters": {
             "type": "object",
@@ -65,6 +68,31 @@ TOOLS = [
     },
 ]
 
+EXAM_TOOL = {
+    "type": "function",
+    "name": "get_exam_info",
+    "description": "국가자격증의 정식 응시료, 시험 일정, 합격률을 HRDK에서 조회한다.",
+    "strict": True,
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "exam_name": {
+                "type": "string",
+                "description": "줄이지 않은 정식 시험 이름 하나. 예: '정처기'는 '정보처리기사'",
+            },
+            "items": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["fee", "schedule", "pass_rate"]},
+                "description": "질문한 것만 고른다. fee: 응시료, schedule: 일정, pass_rate: 합격률",
+            },
+        },
+        "required": ["exam_name", "items"],
+        "additionalProperties": False,
+    },
+}
+if HRDK_QUAL_ENABLED:
+    TOOLS.append(EXAM_TOOL)
+
 # 대화별로 기억할 내용. 서버를 다시 시작하면 지워진다.
 # 예: {"대화 번호": {"response_id": "resp_...", "found": {"공지 id": 검색 결과}}}
 sessions = {}
@@ -81,9 +109,17 @@ class ModelAnswer(BaseModel):
 # ─────────────────────────────────────────────
 # 1. 도구 실행
 # ─────────────────────────────────────────────
-def run_tool(name, arguments, found):
-    """모델이 요청한 도구를 실행한다. 찾은 공지는 found에 모아 두고, 모델에게는 글자로 돌려준다."""
+def run_tool(name, arguments, found, exam_results):
+    """모델이 요청한 도구를 실행하고 결과를 글자로 돌려준다.
+
+    카드를 만들 때 쓰도록 찾은 공지는 found에, 시험 정보는 exam_results에 모아 둔다.
+    """
     args = json.loads(arguments)
+    if name == "get_exam_info":
+        results = get_exam_info(args["exam_name"], args["items"])
+        exam_results.append(results)
+        return json.dumps(results, ensure_ascii=False)
+
     if name == "list_open_benefits":
         results = list_open_benefits(args["category"])
         if not results and args["category"]:
@@ -113,7 +149,7 @@ def run_tool(name, arguments, found):
 # ─────────────────────────────────────────────
 # 2. 모델에게 묻기
 # ─────────────────────────────────────────────
-def ask_model(message, previous_response_id, found):
+def ask_model(message, previous_response_id, found, exam_results):
     """도구 호출이 끝날 때까지 모델과 주고받는다. (마지막 응답, 사용한 도구 이름)을 돌려준다."""
     client = OpenAI(api_key=OPENAI_API_KEY, timeout=30, max_retries=1)
     next_input = [{"role": "user", "content": message}]
@@ -141,7 +177,7 @@ def ask_model(message, previous_response_id, found):
                     {
                         "type": "function_call_output",
                         "call_id": item.call_id,
-                        "output": run_tool(item.name, item.arguments, found),
+                        "output": run_tool(item.name, item.arguments, found, exam_results),
                     }
                 )
                 if item.name not in called_tools:
@@ -192,7 +228,8 @@ def chat(message, session_id=None):
     session = sessions.get(session_id, {"response_id": None, "found": {}})
     found = dict(session["found"])  # 앞에서 찾은 공지도 이어서 쓸 수 있게 복사한다
 
-    response, called_tools = ask_model(message, session["response_id"], found)
+    exam_results = []
+    response, called_tools = ask_model(message, session["response_id"], found, exam_results)
     model_answer = response.output_parsed
     sessions[session_id] = {"response_id": response.id, "found": found}
 
@@ -215,6 +252,13 @@ def chat(message, session_id=None):
         if d_day is not None:
             dday_badges.append(DdayBadge(benefit_id=card.id, deadline=card.deadline, d_day=d_day))
 
+    try:
+        cost_cards, exam_cards, hrdk_sources = make_hrdk_cards(exam_results)
+    except Exception as e:  # HRDK 응답 형식이 바뀌어도 설명은 보낸다
+        print(f"[HRDK 카드 만들기 실패] {type(e).__name__}: {e}")
+        cost_cards, exam_cards, hrdk_sources = [], [], []
+    school_sources = [make_source("school_rag", card.title, card.source_url) for card in cards]
+
     # 모델이 세종 확인 문구를 빠뜨리면 여기서 붙인다.
     answer = model_answer.answer
     check_titles = [card.title for card in cards if found[card.id]["sejong_check_required"]]
@@ -226,8 +270,10 @@ def chat(message, session_id=None):
         response_id=response.id,
         answer=answer,
         benefit_cards=cards,
+        cost_cards=cost_cards,
+        exam_cards=exam_cards,
         dday_badges=dday_badges,
-        sources=[make_source("school_rag", card.title, card.source_url) for card in cards],
+        sources=school_sources + hrdk_sources,
         quick_actions=model_answer.quick_actions,
         called_tools=called_tools,
     )
