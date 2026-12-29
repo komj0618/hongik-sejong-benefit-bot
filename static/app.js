@@ -150,7 +150,7 @@ function examCard(card) {
 
 function sourceList(sources) {
   const links = sources.map((s) =>
-    `<a href="${safeUrl(s.url)}" target="_blank" rel="noopener">${safe(s.label)} ${safe(s.title)}</a>`).join("");
+    `<a href="${safeUrl(s.url)}" target="_blank" rel="noopener">${safe(s.label.replace(" RAG", ""))} ${safe(s.title)}</a>`).join("");
   if (sources.length === 1) return element(`<div class="sources">${links}</div>`);
   return element(`<details class="sources"><summary>출처 ${sources.length}개 보기</summary>${links}</details>`);
 }
