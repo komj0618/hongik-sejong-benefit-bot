@@ -1,10 +1,11 @@
 /* 홍이 화면 동작
-   순서: 1. 설정 → 2. 도우미 → 3. 부품 → 4. 화면 전환 → 5. 질문 보내기 → 6. 버튼 연결 */
+   순서: 1. 설정 → 2. 도우미 → 3. 부품 → 4. 화면 전환 → 5. 질문 보내기
+         → 6. 맞춤 혜택 → 7. 버튼 연결 */
 
 // ─────────────────────────────────────────────
 // 1. 설정
 // ─────────────────────────────────────────────
-// true: 예시 답변(mock.js) 사용 / false: 실제 서버(/api/chat) 사용
+// true: 예시 답변(mock.js) 사용 / false: 실제 서버(/api/chat, /api/recommend) 사용
 const USE_MOCK = false;
 
 const BOT_NAME = "홍이";
@@ -17,6 +18,7 @@ let sessionId = null;      // 대화 번호. 서버가 준 값을 다음 질문�
 let waiting = false;       // 답변을 기다리는 중인지
 let conversation = 0;      // 새 대화를 시작하면 1 커진다. 늦게 온 이전 답변을 버리는 데 쓴다.
 let chatScroll = 0;
+let recommendCount = 0;    // 맞춤 혜택을 요청한 횟수. 늦게 온 이전 결과를 버리는 데 쓴다.
 
 // ─────────────────────────────────────────────
 // 2. 도우미
@@ -288,7 +290,139 @@ async function load(turn, message) {
 }
 
 // ─────────────────────────────────────────────
-// 6. 버튼 연결
+// 6. 맞춤 혜택: 내 정보를 고르면 홍이가 먼저 말을 건다
+// ─────────────────────────────────────────────
+const MAX_FOR_YOU = 3;     // 처음에 보여줄 맞춤 혜택 수
+
+// 내 정보는 서버가 아니라 이 브라우저에만 저장한다.
+function readProfile() {
+  try { return JSON.parse(localStorage.getItem("profile")); } catch { return null; }
+}
+
+async function requestRecommend(profile) {
+  if (USE_MOCK) return mockRecommend(profile);
+  const response = await fetch("/api/recommend", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  });
+  if (!response.ok) throw new Error(`서버 오류 ${response.status}`);
+  return response.json();
+}
+
+function forYouCard(item, dday) {
+  const { card, reason, check } = item;
+  const tag = item.department_match ? " · 내 학과" : item.interest_match ? " · 관심 분야" : "";
+  const node = element(`
+    <button type="button" class="card">
+      <span class="card-top">
+        <span class="card-label">${safe(CATEGORY[card.category] || card.category)}${tag}</span>
+        ${statusBadge(card, dday)}
+      </span>
+      <span class="card-title">${safe(card.title)}</span>
+      <span class="card-text">${safe(reason)}</span>
+      ${check ? `<span class="card-label">확인할 조건: ${safe(check)}</span>` : ""}
+      ${sejongNote(card).replaceAll("<p", "<span").replaceAll("</p>", "</span>")}
+    </button>`);
+  node.addEventListener("click", () => openDetail(card, dday));
+  return node;
+}
+
+function textButton(label, onClick) {
+  const node = element(`<button type="button" class="text-button">${safe(label)}</button>`);
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+function profileLinks() {
+  const box = element(`<div class="for-you-links"></div>`);
+  box.append(
+    textButton("내 정보 바꾸기", () => showProfileForm()),
+    textButton("내 정보 지우기", () => { localStorage.removeItem("profile"); $("profile").reset(); showProfileForm(); }),
+  );
+  return box;
+}
+
+function showProfileForm() {
+  recommendCount += 1;     // 기다리던 결과는 버린다.
+  $("for-you").hidden = true;
+  $("home-title").hidden = false;
+  $("profile").hidden = false;
+}
+
+function showForYou(data) {
+  const box = $("for-you");
+  box.replaceChildren(
+    element(`<p class="speaker">${BOT_NAME}</p>`),
+    element(`<p class="greeting">${safe(data.greeting)}</p>`),
+  );
+  if (data.benefits.length) box.append(element(`<h2>지금 놓치면 안 되는 혜택</h2>`));
+  const cards = data.benefits.map((item) =>
+    forYouCard(item, data.dday_badges.find((b) => b.benefit_id === item.card.id)));
+  box.append(...cards.slice(0, MAX_FOR_YOU));
+  const rest = cards.slice(MAX_FOR_YOU);
+  if (rest.length) {
+    const more = actionButton(`${rest.length}개 더 보기`, () => { more.replaceWith(...rest); rest[0].focus(); });
+    box.append(more);
+  }
+  box.append(profileLinks());
+}
+
+async function loadForYou(profile) {
+  recommendCount += 1;
+  const mine = recommendCount;
+  const box = $("for-you");
+  $("profile").hidden = true;
+  $("home-title").hidden = true;
+  box.hidden = false;
+  box.replaceChildren(
+    element(`<p class="speaker">${BOT_NAME}</p>`),
+    element(`<p>${safe(profile.grade)}학년에게 맞는 혜택을 찾고 있어요.</p>`),
+    element(`<div class="loading"><i></i><i></i><i></i></div>`),
+  );
+  try {
+    const data = await requestRecommend(profile);
+    if (mine === recommendCount) showForYou(data);
+  } catch (error) {
+    if (mine !== recommendCount) return;
+    console.error(error);
+    box.replaceChildren(
+      element(`<p class="speaker">${BOT_NAME}</p>`),
+      element(`<p>맞춤 혜택을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</p>`),
+      actionButton("다시 시도", () => loadForYou(profile)),
+      profileLinks(),
+    );
+  }
+}
+
+$("profile").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const profile = {
+    grade: Number(form.get("grade")),
+    department: form.get("department"),
+    interests: form.getAll("interest"),
+  };
+  localStorage.setItem("profile", JSON.stringify(profile));
+  screens.home.scrollTop = 0;
+  loadForYou(profile);
+});
+
+// 저장된 정보가 있으면 접속하자마자 먼저 알려주고, 없으면 정보 고르기를 보여준다.
+function startHome() {
+  const profile = readProfile();
+  if (!profile) return showProfileForm();
+  const form = $("profile");
+  form.elements.department.value = profile.department;
+  for (const input of form.querySelectorAll("input")) {
+    input.checked = input.name === "grade"
+      ? Number(input.value) === profile.grade : profile.interests.includes(input.value);
+  }
+  loadForYou(profile);
+}
+
+// ─────────────────────────────────────────────
+// 7. 버튼 연결
 // ─────────────────────────────────────────────
 document.querySelectorAll("[data-prompt]").forEach((button) => {
   button.addEventListener("click", () => ask(button.dataset.prompt));
@@ -310,3 +444,4 @@ window.addEventListener("popstate", (event) => {
 });
 
 history.replaceState({ screen: "home" }, "");
+startHome();

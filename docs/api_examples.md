@@ -487,3 +487,39 @@
 ## 서버 상태 확인
 
 `GET /api/health` → 정상이면 200 `{"status": "ok", "benefit_count": 104}`, DB에 연결할 수 없으면 503 `{"status": "error", "benefit_count": 0}`
+
+---
+
+## 맞춤 혜택 (`POST /api/recommend`)
+
+첫 화면에서 고른 학생 정보를 보내면, 홍이가 먼저 건네는 말과 맞는 혜택을 돌려줍니다.
+
+```json
+{
+  "grade": 3,
+  "department": "글로벌경영전공",
+  "interests": ["장학금·지원금"]
+}
+```
+
+```json
+{
+  "greeting": "3학년이시네요. 8일 뒤 마감되는 장학금이 있어요.",
+  "benefits": [
+    {
+      "card": { "id": "in_2026_016", "title": "2027-1 교내장학금 7종 신청", "...": "혜택 카드와 같은 형식" },
+      "reason": "2026-2 재학생을 위한 교내 등록금 감면 장학금이에요.",
+      "check": "2027-1 복학자·10학점 미만 초과학기 제외",
+      "interest_match": true,
+      "department_match": false
+    }
+  ],
+  "dday_badges": [{ "benefit_id": "in_2026_016", "deadline": "2027-01-07", "d_day": 8 }]
+}
+```
+
+- `grade`는 1~5입니다. `department`와 `interests`는 `app/recommend.py`의 목록에 있는 이름만 받습니다. 이름을 바꾸면 `static/index.html`도 함께 바꿔야 합니다.
+- `benefits`는 보여줄 순서대로 옵니다. 내 학과 전용이거나 관심 분야에 맞는 공지가 먼저이고, 그 안에서 마감이 가까운 순서입니다.
+- 맞는 혜택이 없으면 `benefits`는 `[]`이고, `greeting`에 안내 문구가 옵니다.
+- 처음에는 약 3초 걸립니다. 같은 정보로 다시 요청하면 저장한 결과를 바로 보냅니다.
+- 오류: 목록에 없는 학과·관심 분야 400, 형식이 틀리면 422, 추천 실패 500 (`{"error": "안내 문구"}`, 422는 FastAPI 기본 형식)

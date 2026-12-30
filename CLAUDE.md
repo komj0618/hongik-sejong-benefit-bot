@@ -46,6 +46,8 @@
 - `called_tools`: 이번 턴에 호출된 도구 목록
 - `chart_image`: (선택) 비교 차트 이미지 URL 또는 base64
 
+`/api/recommend`는 학년·학과·관심 분야를 받아 먼저 알려줄 혜택(`greeting`, `benefits`, `dday_badges`)을 반환한다. 모델은 공지의 조건만 읽고, 학생과의 비교·정렬·인사말의 숫자는 Python이 처리한다(`app/recommend.py`). 학생 정보는 브라우저에만 저장하고 서버에는 저장하지 않는다.
+
 ## 5. 디렉터리 구조
 ```text
 .
@@ -56,6 +58,7 @@
 │   ├── db.py            # psycopg 커넥션 및 pgvector 등록
 │   ├── schemas.py       # API 요청/응답 Pydantic 스키마 (프론트-백엔드 계약)
 │   ├── rag.py           # 임베딩 생성, 하이브리드 검색(WHERE + cosine similarity), D-Day 계산
+│   ├── recommend.py     # 맞춤 혜택: 학생 정보에 맞는 혜택과 먼저 건네는 말
 │   ├── hrdk.py          # HRDK MCP 조회, 응시료·시험 일정 카드 생성
 │   ├── web_search.py    # 공식 사이트 웹 검색, 확인해 둔 응시료
 │   ├── mcp_config.py    # 외부 MCP 서버 주소 (환경변수로 ON/OFF 가능)

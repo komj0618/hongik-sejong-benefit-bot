@@ -20,7 +20,73 @@
 
     <!-- 화면 1. 메인 -->
     <main class="screen home" id="home">
-      <h1 class="home-title">홍이에게<br>지금 받을 수 있는 혜택을 물어보세요</h1>
+      <h1 class="home-title" id="home-title">홍이에게<br>지금 받을 수 있는 혜택을 물어보세요</h1>
+
+      <!-- 맞춤 혜택: 내 정보를 고르면 홍이가 먼저 말을 건다. 내용은 app.js가 채운다 -->
+      <section class="for-you" id="for-you" aria-live="polite" hidden></section>
+
+      <!-- 내 정보 고르기: 학과 이름은 app/recommend.py의 DEPARTMENTS, 관심 분야는 INTERESTS와 같아야 한다 -->
+      <form class="profile" id="profile" hidden>
+        <strong class="profile-title">내 정보를 고르면 홍이가 먼저 찾아드려요</strong>
+        <fieldset>
+          <legend>학년</legend>
+          <div class="chip-list grade-list">
+            <label class="chip"><input type="radio" name="grade" value="1" required><span>1학년</span></label>
+            <label class="chip"><input type="radio" name="grade" value="2" required><span>2학년</span></label>
+            <label class="chip"><input type="radio" name="grade" value="3" required><span>3학년</span></label>
+            <label class="chip"><input type="radio" name="grade" value="4" required><span>4학년</span></label>
+            <label class="chip"><input type="radio" name="grade" value="5" required><span>5학년</span></label>
+          </div>
+        </fieldset>
+        <label class="field">학과
+          <select name="department" required>
+            <option value="">학과를 고르세요</option>
+            <optgroup label="AID융합과학기술대학">
+              <option>나노반도체공학과</option>
+              <option>조선해양모빌리티공학과</option>
+              <option>AI기계융합공학과</option>
+              <option>전자전기융합공학과</option>
+              <option>소프트웨어융합학과</option>
+              <option>바이오화학융합공학과</option>
+              <option>건축공학전공</option>
+              <option>건축디자인전공</option>
+              <option>자율전공(AID융합과기대)</option>
+            </optgroup>
+            <optgroup label="게임학부">
+              <option>게임소프트웨어전공</option>
+              <option>게임그래픽디자인전공</option>
+            </optgroup>
+            <optgroup label="상경대학">
+              <option>글로벌경영전공</option>
+              <option>회계학전공</option>
+              <option>금융보험학전공</option>
+            </optgroup>
+            <optgroup label="조형대학">
+              <option>디자인컨버전스학부</option>
+              <option>영상·애니메이션학부</option>
+            </optgroup>
+            <optgroup label="그 밖의 학부·학과">
+              <option>광고홍보학부</option>
+              <option>산업스포츠학과</option>
+              <option>스포츠지도학과</option>
+              <option>캠퍼스자율전공(세종)</option>
+            </optgroup>
+          </select>
+        </label>
+        <fieldset>
+          <legend>관심 분야 (여러 개 가능)</legend>
+          <div class="chip-list">
+            <label class="chip"><input type="checkbox" name="interest" value="장학금·지원금"><span>장학금·지원금</span></label>
+            <label class="chip"><input type="checkbox" name="interest" value="공모전·대외활동"><span>공모전·대외활동</span></label>
+            <label class="chip"><input type="checkbox" name="interest" value="취업·진로"><span>취업·진로</span></label>
+            <label class="chip"><input type="checkbox" name="interest" value="창업"><span>창업</span></label>
+            <label class="chip"><input type="checkbox" name="interest" value="어학·자격증"><span>어학·자격증</span></label>
+            <label class="chip"><input type="checkbox" name="interest" value="개발·AI"><span>개발·AI</span></label>
+          </div>
+        </fieldset>
+        <button class="primary" type="submit">내 혜택 찾기</button>
+        <p class="small">고른 정보는 이 기기에만 저장하고, 혜택을 찾을 때만 서버와 AI에 보내요. 이름과 학번은 받지 않아요.</p>
+      </form>
 
       <!-- data-prompt: 누르면 홍이에게 보낼 질문 -->
       <div class="category-list">
