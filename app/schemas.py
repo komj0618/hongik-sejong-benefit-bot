@@ -1,4 +1,4 @@
-"""/api/chat 요청·응답 형식 (프론트엔드-백엔드 계약).
+"""/api/chat, /api/recommend 요청·응답 형식 (프론트엔드-백엔드 계약).
 
 - 목록은 값이 없어도 null이 아니라 항상 []로 보낸다.
 - 날짜는 "YYYY-MM-DD" 문자열로 보낸다.
@@ -111,6 +111,31 @@ class ChatResponse(BaseModel):
     quick_actions: list[QuickAction] = []
     called_tools: list[str] = []
     chart_image: str | None = None  # 이미지 URL 또는 base64
+
+
+# ─────────────────────────────────────────────
+# 맞춤 혜택 (/api/recommend)
+# ─────────────────────────────────────────────
+class RecommendRequest(BaseModel):
+    """학생이 고른 정보. 이름과 학번은 받지 않고, 서버에 저장하지도 않는다."""
+
+    grade: int = Field(ge=1, le=5)  # 건축디자인전공은 5년제
+    department: str = Field(min_length=1, max_length=30)
+    interests: list[str] = Field(default=[], max_length=6)
+
+
+class RecommendedBenefit(BaseModel):
+    card: BenefitCard
+    reason: str  # 추천 이유
+    check: str = ""  # 신청 전에 확인할 조건
+    interest_match: bool  # 관심 분야와 맞는지
+    department_match: bool  # 내 학과만 받는 공지인지
+
+
+class RecommendResponse(BaseModel):
+    greeting: str  # 홍이가 먼저 건네는 말
+    benefits: list[RecommendedBenefit] = []  # 보여줄 순서대로 정렬되어 있다
+    dday_badges: list[DdayBadge] = []
 
 
 # ─────────────────────────────────────────────

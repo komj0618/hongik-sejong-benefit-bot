@@ -11,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from app.chatbot import chat
 from app.config import BASE_DIR
 from app.db import connect
-from app.schemas import ChatRequest, ChatResponse
+from app.recommend import DEPARTMENTS, INTERESTS, recommend
+from app.schemas import ChatRequest, ChatResponse, RecommendRequest, RecommendResponse
 
 app = FastAPI(title="홍익대 세종캠퍼스 혜택 챗봇")
 
@@ -29,6 +30,21 @@ def chat_api(req: ChatRequest):
         return JSONResponse(
             status_code=500,
             content={"error": "답변을 만들지 못했어요. 잠시 후 다시 시도해 주세요."},
+        )
+
+
+@app.post("/api/recommend", response_model=RecommendResponse)
+def recommend_api(req: RecommendRequest):
+    """학생 정보에 맞는 혜택을 먼저 알려준다."""
+    if req.department not in DEPARTMENTS or any(i not in INTERESTS for i in req.interests):
+        return JSONResponse(status_code=400, content={"error": "학과와 관심 분야를 다시 골라 주세요."})
+    try:
+        return recommend(req)
+    except Exception as e:
+        print(f"[추천 실패] {type(e).__name__}: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"error": "맞춤 혜택을 불러오지 못했어요. 잠시 후 다시 시도해 주세요."},
         )
 
 
