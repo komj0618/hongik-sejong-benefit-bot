@@ -1,5 +1,5 @@
 /* 홍이 화면 동작
-   순서: 1. 설정 → 2. 도우미 → 3. 부품 → 4. 화면 전환 → 5. 질문 보내기 → 6. 버튼 연결 */
+   순서: 1. 설정 → 2. 도우미 → 3. 부품 → 4. 화면 전환 → 5. 질문 보내기 → 6. 내 정보 → 7. 버튼 연결 */
 
 // ─────────────────────────────────────────────
 // 1. 설정
@@ -12,7 +12,7 @@ const PLACEHOLDER = "혜택에 대해 물어보세요";
 const CATEGORY = { "교내_장학": "장학금", "교내_비교과": "비교과", "교내_복지": "복지" };
 
 const $ = (id) => document.getElementById(id);
-const screens = { home: $("home"), chat: $("chat"), detail: $("detail") };
+const screens = { home: $("home"), chat: $("chat"), detail: $("detail"), profile: $("profile") };
 let sessionId = null;      // 대화 번호. 서버가 준 값을 다음 질문에 다시 보낸다.
 let waiting = false;       // 답변을 기다리는 중인지
 let conversation = 0;      // 새 대화를 시작하면 1 커진다. 늦게 온 이전 답변을 버리는 데 쓴다.
@@ -88,13 +88,15 @@ function benefitCard(card, dday) {
     <button type="button" class="card ${card.status === "closed" ? "is-closed" : ""}">
       <span class="card-top">
         <span class="card-label">${safe(CATEGORY[card.category] || card.category)}</span>
-        ${statusBadge(card, dday)}
+        <span class="card-info">
+          ${statusBadge(card, dday)}
+          <svg class="card-open" viewBox="0 0 24 24" role="img" aria-label="자세히 보기"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </span>
       </span>
       <span class="card-title">${safe(card.title)}</span>
-      <span class="card-text card-clamp">${safe(card.benefit)}</span>
-      <span class="card-label">${deadlineText(card)}</span>
+      <span class="card-summary card-clamp">${safe(card.benefit)}</span>
+      <span class="card-date">${deadlineText(card)}</span>
       ${sejongNote(card).replaceAll("<p", "<span").replaceAll("</p>", "</span>")}
-      <span class="card-more">자세히 보기</span>
     </button>`);
   node.addEventListener("click", () => openDetail(card, dday));
   return node;
@@ -151,8 +153,7 @@ function examCard(card) {
 function sourceList(sources) {
   const links = sources.map((s) =>
     `<a href="${safeUrl(s.url)}" target="_blank" rel="noopener">${safe(s.label.replace(" RAG", ""))} ${safe(s.title)}</a>`).join("");
-  if (sources.length === 1) return element(`<div class="sources">${links}</div>`);
-  return element(`<details class="sources"><summary>출처 ${sources.length}개 보기</summary>${links}</details>`);
+  return element(`<details class="sources"><summary>답변 근거</summary>${links}</details>`);
 }
 
 function actionButton(label, onClick) {
@@ -163,10 +164,7 @@ function actionButton(label, onClick) {
 
 // 답변 하나를 위에서부터 순서대로 쌓는다. 빈 목록은 아무것도 만들지 않는다.
 function showAnswer(reply, data) {
-  reply.replaceChildren(
-    element(`<p class="speaker">${BOT_NAME}</p>`),
-    element(`<div class="answer">${formatAnswer(data.answer)}</div>`),
-  );
+  reply.replaceChildren(element(`<div class="answer">${formatAnswer(data.answer)}</div>`));
   for (const card of data.benefit_cards) {
     reply.append(benefitCard(card, data.dday_badges.find((b) => b.benefit_id === card.id)));
   }
@@ -191,9 +189,9 @@ function showAnswer(reply, data) {
 function show(name) {
   if (!screens.chat.hidden) chatScroll = screens.chat.scrollTop;
   for (const key in screens) screens[key].hidden = key !== name;
-  $("topbar").hidden = name === "home";
   if (name === "chat") screens.chat.scrollTop = chatScroll;
   if (name === "detail") screens.detail.scrollTop = 0;
+  document.querySelector(".app").classList.toggle("is-first", !!history.state?.first);
 }
 
 // 휴대폰의 뒤로 가기 버튼도 똑같이 동작하도록 이동 기록을 남긴다.
@@ -278,7 +276,6 @@ async function load(turn, message) {
     if (mine !== conversation) return;
     console.error(error);
     reply.replaceChildren(
-      element(`<p class="speaker">${BOT_NAME}</p>`),
       element(`<p>답변을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</p>`),
       actionButton("다시 시도", () => { if (!waiting) load(turn, message); }),
     );
@@ -288,7 +285,71 @@ async function load(turn, message) {
 }
 
 // ─────────────────────────────────────────────
-// 6. 버튼 연결
+// 6. 내 정보 (개인화)
+// ─────────────────────────────────────────────
+const PROFILE_KEY = "hongiProfile";
+
+// 선택지를 바꾸려면 여기만 고친다. optional은 고르지 않아도 저장된다.
+const PROFILE_FIELDS = [
+  { name: "grade", label: "학년", options: ["1학년", "2학년", "3학년", "4학년"] },
+  { name: "college", label: "단과대·학부", options: ["조형대학", "그 외"] },
+  { name: "status", label: "재학 상태", options: ["재학", "휴학"] },
+  { name: "gpa", label: "평점 (선택)", options: ["3.0 이상", "3.0 미만", "모름"], optional: true },
+];
+
+// 저장된 정보가 없거나 읽을 수 없으면 null
+function loadProfile() {
+  try { return JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { return null; }
+}
+
+function storeProfile(profile) {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (error) { console.error(error); }
+}
+
+// 저장한 값이 선택된 상태로 입력 화면을 만든다.
+function fillProfileForm() {
+  const profile = loadProfile() || {};
+  $("profile-fields").innerHTML = PROFILE_FIELDS.map((field) => `
+    <fieldset>
+      <legend>${safe(field.label)}</legend>
+      ${field.options.map((option) => `
+        <label class="option">
+          <input type="radio" name="${field.name}" value="${safe(option)}"
+            ${profile[field.name] === option ? "checked" : ""} ${field.optional ? "" : "required"}>
+          <span>${safe(option)}</span>
+        </label>`).join("")}
+    </fieldset>`).join("");
+}
+
+// 메인의 첫 인사에 학년을 넣는다.
+function greet() {
+  const grade = loadProfile()?.grade;
+  $("hello").textContent = grade ? `${grade}이시네요` : "안녕하세요";
+}
+
+// 처음 방문이면 홈으로, 메뉴에서 열었으면 보던 화면으로 돌아간다.
+function closeProfile() {
+  greet();
+  if (!history.state?.first) return history.back();
+  history.replaceState({ screen: "home" }, "");
+  show("home");
+}
+
+$("menu").addEventListener("click", () => { fillProfileForm(); go("profile"); });
+
+$("profile-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  storeProfile(Object.fromEntries(new FormData(event.target)));
+  closeProfile();
+});
+
+$("skip").addEventListener("click", () => {
+  if (!loadProfile()) storeProfile({});  // 다음 방문 때 다시 묻지 않는다.
+  closeProfile();
+});
+
+// ─────────────────────────────────────────────
+// 7. 버튼 연결
 // ─────────────────────────────────────────────
 document.querySelectorAll("[data-prompt]").forEach((button) => {
   button.addEventListener("click", () => ask(button.dataset.prompt));
@@ -309,4 +370,11 @@ window.addEventListener("popstate", (event) => {
   show(name);
 });
 
-history.replaceState({ screen: "home" }, "");
+greet();
+if (loadProfile()) {
+  history.replaceState({ screen: "home" }, "");
+} else {  // 처음 방문: 내 정보부터 묻는다.
+  history.replaceState({ screen: "profile", first: true }, "");
+  fillProfileForm();
+  show("profile");
+}
