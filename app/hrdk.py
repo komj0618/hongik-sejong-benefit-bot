@@ -36,6 +36,8 @@ HRDK_TOOLS = {
     "pass_rate": "get_pass_rate",
 }
 
+MAX_KEYWORDS = 2  # 자격증을 찾을 때 한 번에 쓸 검색어 수. 1분에 30번 제한 때문에 적게 둔다
+
 # 한 번 조회한 결과는 그날 하루 동안 다시 쓴다. HRDK는 1분에 30번까지만 요청할 수 있다.
 cache = {}
 
@@ -70,7 +72,10 @@ def call_hrdk(tool_name, arguments):
     # 응답은 "data: {...}" 줄에 담겨 온다.
     for line in reply.splitlines():
         if line.startswith("data: "):
-            text = json.loads(line[6:])["result"]["content"][0]["text"]
+            result = json.loads(line[6:])["result"]
+            text = result["content"][0]["text"]
+            if result.get("isError"):  # 오류 문구를 정상 결과로 저장하지 않는다
+                raise ValueError(text[:200])
             cache[key] = text
             return text
     raise ValueError("HRDK 응답에 내용이 없습니다.")
@@ -94,6 +99,27 @@ def get_exam_info(exam_name, items):
             print(f"[HRDK 조회 실패] {type(e).__name__}: {e}")
             results[item] = "HRDK 서버에 연결하지 못했습니다."
     return results
+
+
+def search_certificates(keywords):
+    """이름이나 직무 분야에 검색어가 들어간 국가자격증을 찾는다. 예: ["정보통신"]
+
+    찾은 자격증이 없으면 빈 목록, HRDK에 연결하지 못했으면 None을 돌려준다.
+    """
+    certificates = {}  # 여러 검색어에 함께 나온 자격증은 한 번만 넣는다
+    for keyword in keywords[:MAX_KEYWORDS]:
+        try:
+            text = call_hrdk("search_qualification", {"query": keyword, "limit": 50})
+        except Exception as e:
+            print(f"[HRDK 자격증 검색 실패] {type(e).__name__}: {e}")
+            # 서버가 멈췄으면 남은 검색어도 오래 걸리므로 지금까지 찾은 것만 쓴다.
+            return list(certificates.values()) or None
+        for line in text.splitlines():
+            cells = [cell.strip() for cell in line.strip("| ").split("|")]
+            # 표의 줄: 종목코드 | 종목명 | 계열 | 직무분야
+            if len(cells) == 4 and re.fullmatch(r"\w{4}", cells[0]) and cells[0] != "종목코드":
+                certificates[cells[1]] = {"name": cells[1], "field": cells[3]}
+    return list(certificates.values())
 
 
 def describe_costs(cards):
