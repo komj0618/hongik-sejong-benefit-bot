@@ -58,7 +58,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; text-align: left; }
 a { color: inherit; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -131,6 +131,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .mascot { display: block; width: 90px; height: 45px; margin-bottom: 8px; }
 .home-title { font-size: 25px; font-weight: 500; line-height: 1.5; letter-spacing: -0.04em; }
 .home-title strong { font-weight: 700; }
+
+/* 맞춤 혜택: 추천 카드. 인사말이 밝은 위쪽으로 올라가므로 글자를 진하게 한다 */
+.for-you { display: grid; flex: none; gap: 8px; margin-top: 20px; padding: 0 20px; color: var(--color-ink); }
+.for-you h2 { padding: 0 12px; font-size: 16px; font-weight: 700; }
+.home:has(#for-you:not([hidden])) .greeting { margin-top: 0; color: var(--color-ink); }
+.home:has(#for-you:not([hidden])) .home-title { font-size: 21px; }
 
 .chip-list { display: grid; justify-items: center; gap: 8px; margin-top: 48px; }
 .chip-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -257,11 +263,9 @@ button.card:hover { box-shadow: var(--shadow); }
 .app:has(#profile:not([hidden])) .composer,
 .app:has(#profile:not([hidden])) .topbar-menu,
 .app:has(#profile:not([hidden])) .home-notice { display: none; }
-.app.is-first:has(#profile:not([hidden])) #back { visibility: hidden; }  /* 처음 방문에는 뒤로 갈 곳이 없다 */
 
 .profile h1 { font-size: 23px; line-height: 1.35; margin-bottom: 8px; }
 .profile form { display: grid; gap: 22px; margin-top: 24px; }
-#profile-fields { display: grid; gap: 20px; }
 .profile fieldset { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; min-width: 0; }
 .profile legend { margin-bottom: 8px; font-weight: 700; }
 .option { position: relative; cursor: pointer; }
@@ -270,4 +274,8 @@ button.card:hover { box-shadow: var(--shadow); }
 .option input:checked + span { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-secondary); }
 .option input:focus-visible + span { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .profile .primary { width: 100%; text-align: center; }
-.skip { margin-top: -12px; padding: 10px; text-align: center; color: var(--color-subtext); text-decoration: underline; }
+.grade-list .option { flex: 1; }
+.grade-list .option span { padding: 10px 0; text-align: center; }
+.field { font-weight: 700; }
+.field select { display: block; width: 100%; height: 46px; margin-top: 8px; padding: 0 12px; border: 1px solid var(--color-line); border-radius: var(--round-card); background: var(--color-card); font-size: 16px; font-weight: 600; }
+.text-button { margin-top: -12px; padding: 10px; text-align: center; color: var(--color-subtext); text-decoration: underline; }

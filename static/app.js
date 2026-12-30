@@ -1,10 +1,10 @@
 /* 홍이 화면 동작
-   순서: 1. 설정 → 2. 도우미 → 3. 부품 → 4. 화면 전환 → 5. 질문 보내기 → 6. 내 정보 → 7. 버튼 연결 */
+   순서: 1. 설정 → 2. 도우미 → 3. 부품 → 4. 화면 전환 → 5. 질문 보내기 → 6. 맞춤 혜택 → 7. 버튼 연결 */
 
 // ─────────────────────────────────────────────
 // 1. 설정
 // ─────────────────────────────────────────────
-// true: 예시 답변(mock.js) 사용 / false: 실제 서버(/api/chat) 사용
+// true: 예시 답변(mock.js) 사용 / false: 실제 서버(/api/chat, /api/recommend) 사용
 const USE_MOCK = false;
 
 const BOT_NAME = "홍이";
@@ -17,6 +17,8 @@ let sessionId = null;      // 대화 번호. 서버가 준 값을 다음 질문�
 let waiting = false;       // 답변을 기다리는 중인지
 let conversation = 0;      // 새 대화를 시작하면 1 커진다. 늦게 온 이전 답변을 버리는 데 쓴다.
 let chatScroll = 0;
+let recommendCount = 0;    // 맞춤 혜택을 요청한 횟수. 늦게 온 이전 결과를 버리는 데 쓴다.
+let profileFrom = "home";  // 내 정보를 열기 전에 보던 화면
 
 // ─────────────────────────────────────────────
 // 2. 도우미
@@ -191,7 +193,6 @@ function show(name) {
   for (const key in screens) screens[key].hidden = key !== name;
   if (name === "chat") screens.chat.scrollTop = chatScroll;
   if (name === "detail") screens.detail.scrollTop = 0;
-  document.querySelector(".app").classList.toggle("is-first", !!history.state?.first);
 }
 
 // 휴대폰의 뒤로 가기 버튼도 똑같이 동작하도록 이동 기록을 남긴다.
@@ -285,67 +286,140 @@ async function load(turn, message) {
 }
 
 // ─────────────────────────────────────────────
-// 6. 내 정보 (개인화)
+// 6. 맞춤 혜택: 메뉴에서 내 정보를 고르면 홍이가 먼저 말을 건다
 // ─────────────────────────────────────────────
-const PROFILE_KEY = "hongiProfile";
+const MAX_FOR_YOU = 3;     // 처음에 보여줄 맞춤 혜택 수
+const HELLO_NEXT = $("hello-next").innerHTML;  // 내 정보가 없을 때의 인사말
 
-// 선택지를 바꾸려면 여기만 고친다. optional은 고르지 않아도 저장된다.
-const PROFILE_FIELDS = [
-  { name: "grade", label: "학년", options: ["1학년", "2학년", "3학년", "4학년"] },
-  { name: "college", label: "단과대·학부", options: ["조형대학", "그 외"] },
-  { name: "status", label: "재학 상태", options: ["재학", "휴학"] },
-  { name: "gpa", label: "평점 (선택)", options: ["3.0 이상", "3.0 미만", "모름"], optional: true },
-];
-
-// 저장된 정보가 없거나 읽을 수 없으면 null
-function loadProfile() {
-  try { return JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { return null; }
+// 내 정보는 서버가 아니라 이 브라우저에만 저장한다.
+function readProfile() {
+  try { return JSON.parse(localStorage.getItem("profile")); } catch { return null; }
 }
 
-function storeProfile(profile) {
-  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (error) { console.error(error); }
+async function requestRecommend(profile) {
+  if (USE_MOCK) return mockRecommend(profile);
+  const response = await fetch("/api/recommend", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  });
+  if (!response.ok) throw new Error(`서버 오류 ${response.status}`);
+  return response.json();
 }
 
-// 저장한 값이 선택된 상태로 입력 화면을 만든다.
-function fillProfileForm() {
-  const profile = loadProfile() || {};
-  $("profile-fields").innerHTML = PROFILE_FIELDS.map((field) => `
-    <fieldset>
-      <legend>${safe(field.label)}</legend>
-      ${field.options.map((option) => `
-        <label class="option">
-          <input type="radio" name="${field.name}" value="${safe(option)}"
-            ${profile[field.name] === option ? "checked" : ""} ${field.optional ? "" : "required"}>
-          <span>${safe(option)}</span>
-        </label>`).join("")}
-    </fieldset>`).join("");
+function forYouCard(item, dday) {
+  const { card, reason, check } = item;
+  const tag = item.department_match ? " · 내 학과" : item.interest_match ? " · 관심 분야" : "";
+  const node = element(`
+    <button type="button" class="card">
+      <span class="card-top">
+        <span class="card-label">${safe(CATEGORY[card.category] || card.category)}${tag}</span>
+        <span class="card-info">
+          ${statusBadge(card, dday)}
+          <svg class="card-open" viewBox="0 0 24 24" role="img" aria-label="자세히 보기"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </span>
+      </span>
+      <span class="card-title">${safe(card.title)}</span>
+      <span class="card-summary">${safe(reason)}</span>
+      ${check ? `<span class="card-date">확인할 조건: ${safe(check)}</span>` : ""}
+      ${sejongNote(card).replaceAll("<p", "<span").replaceAll("</p>", "</span>")}
+    </button>`);
+  node.addEventListener("click", () => openDetail(card, dday));
+  return node;
 }
 
-// 메인의 첫 인사에 학년을 넣는다.
-function greet() {
-  const grade = loadProfile()?.grade;
-  $("hello").textContent = grade ? `${grade}이시네요` : "안녕하세요";
+// 내 정보가 없을 때의 첫 화면으로 되돌린다.
+function resetHome() {
+  recommendCount += 1;     // 기다리던 결과는 버린다.
+  $("hello").textContent = "안녕하세요";
+  $("hello-next").innerHTML = HELLO_NEXT;
+  $("for-you").hidden = true;
 }
 
-// 처음 방문이면 홈으로, 메뉴에서 열었으면 보던 화면으로 돌아간다.
-function closeProfile() {
-  greet();
-  if (!history.state?.first) return history.back();
+function showForYou(data) {
+  // 서버의 인사말 "3학년이시네요. 8일 뒤 마감되는 장학금이 있어요."를 두 줄로 나눈다.
+  const [hello, ...next] = data.greeting.split(". ");
+  $("hello").textContent = hello;
+  $("hello-next").textContent = next.join(". ").replace(/\.$/, "");
+
+  const box = $("for-you");
+  box.replaceChildren();
+  box.hidden = data.benefits.length === 0;
+  if (box.hidden) return;
+  box.append(element(`<h2>지금 놓치면 안 되는 혜택</h2>`));
+  const cards = data.benefits.map((item) =>
+    forYouCard(item, data.dday_badges.find((b) => b.benefit_id === item.card.id)));
+  box.append(...cards.slice(0, MAX_FOR_YOU));
+  const rest = cards.slice(MAX_FOR_YOU);
+  if (rest.length) {
+    const more = actionButton(`${rest.length}개 더 보기`, () => { more.replaceWith(...rest); rest[0].focus(); });
+    box.append(more);
+  }
+}
+
+async function loadForYou(profile) {
+  recommendCount += 1;
+  const mine = recommendCount;
+  const box = $("for-you");
+  $("hello").textContent = `${profile.grade}학년이시네요`;
+  $("hello-next").textContent = "맞는 혜택을 찾고 있어요";
+  box.hidden = false;
+  box.replaceChildren(element(`<div class="loading"><i></i><i></i><i></i></div>`));
+  try {
+    const data = await requestRecommend(profile);
+    if (mine === recommendCount) showForYou(data);
+  } catch (error) {
+    if (mine !== recommendCount) return;
+    console.error(error);
+    $("hello-next").textContent = "맞춤 혜택을 불러오지 못했어요";
+    box.replaceChildren(actionButton("다시 시도", () => loadForYou(profile)));
+  }
+}
+
+// 저장한 값이 선택된 상태로 내 정보 화면을 연다.
+$("menu").addEventListener("click", () => {
+  const profile = readProfile();
+  const form = $("profile-form");
+  form.reset();
+  $("clear-profile").hidden = !profile;
+  if (profile) {
+    form.elements.department.value = profile.department;
+    for (const input of form.querySelectorAll("input")) {
+      input.checked = input.name === "grade"
+        ? Number(input.value) === profile.grade : profile.interests.includes(input.value);
+    }
+  }
+  profileFrom = history.state?.screen || "home";
+  go("profile");
+});
+
+// 내 정보를 저장하거나 지운 뒤 첫 화면으로 간다.
+function goHome() {
+  if (profileFrom === "home") return history.back();
+  conversation += 1;       // 채팅에서 열었으면 기다리던 답변은 버린다.
+  setWaiting(false);
   history.replaceState({ screen: "home" }, "");
   show("home");
+  screens.home.scrollTop = 0;
 }
-
-$("menu").addEventListener("click", () => { fillProfileForm(); go("profile"); });
 
 $("profile-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  storeProfile(Object.fromEntries(new FormData(event.target)));
-  closeProfile();
+  const form = new FormData(event.target);
+  const profile = {
+    grade: Number(form.get("grade")),
+    department: form.get("department"),
+    interests: form.getAll("interest"),
+  };
+  localStorage.setItem("profile", JSON.stringify(profile));
+  loadForYou(profile);
+  goHome();
 });
 
-$("skip").addEventListener("click", () => {
-  if (!loadProfile()) storeProfile({});  // 다음 방문 때 다시 묻지 않는다.
-  closeProfile();
+$("clear-profile").addEventListener("click", () => {
+  localStorage.removeItem("profile");
+  resetHome();
+  goHome();
 });
 
 // ─────────────────────────────────────────────
@@ -370,11 +444,6 @@ window.addEventListener("popstate", (event) => {
   show(name);
 });
 
-greet();
-if (loadProfile()) {
-  history.replaceState({ screen: "home" }, "");
-} else {  // 처음 방문: 내 정보부터 묻는다.
-  history.replaceState({ screen: "profile", first: true }, "");
-  fillProfileForm();
-  show("profile");
-}
+history.replaceState({ screen: "home" }, "");
+// 저장된 정보가 있으면 접속하자마자 맞춤 혜택을 먼저 알려준다.
+if (readProfile()) loadForYou(readProfile());
