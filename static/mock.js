@@ -578,3 +578,17 @@ async function mockAnswer(message) {
   if (rule && rule[1] === null) throw new Error("오류 화면 확인용");
   return updateDeadlines(structuredClone(MOCK[rule ? rule[1] : "없음"]));
 }
+
+// 맞춤 혜택 예시. 실제 서버와 달리 학과·관심 분야는 비교하지 않는다.
+async function mockRecommend(profile) {
+  await new Promise((done) => setTimeout(done, 900));
+  const data = updateDeadlines(structuredClone(MOCK["장학금"]));
+  const benefits = data.benefit_cards.filter((card) => card.status === "open").map((card) => ({
+    card, reason: "세종캠퍼스 재학생을 위한 혜택이에요.", check: "자세한 조건은 원문 확인", interest_match: false, department_match: false,
+  }));
+  const first = data.dday_badges[0];
+  const greeting = first
+    ? `${profile.grade}학년이시네요. ${first.d_day === 0 ? "오늘" : `${first.d_day}일 뒤`} 마감되는 장학금이 있어요.`
+    : `${profile.grade}학년이시네요. 지금은 딱 맞는 혜택이 없어요. 궁금한 혜택을 물어보세요.`;
+  return { greeting, benefits, dday_badges: data.dday_badges };
+}
