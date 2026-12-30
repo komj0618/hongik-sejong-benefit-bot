@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<!-- 발표 시연용 페이지: 학교 홈페이지 캡처 위에 실제로 작동하는 홍이(index.html)를 띄운다.
+     배경: static/assets/school-home.jpg (출처: 홍익대학교 홈페이지 www.hongik.ac.kr, 2026-12-30 캡처. 없으면 단색 배경이 보인다) -->
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>홍이 시연용 화면</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { height: 100vh; overflow: hidden; background: #23262f; }
+
+    /* 배경: 위쪽을 기준으로 화면을 가득 채운다 */
+    .school { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+    /* 홍이 아이콘: 배경의 MY HONGIK 버튼 왼쪽에 놓는다. 배경이 화면 너비에 맞춰 커지므로 위치도 vw로 정한다 */
+    .open { position: fixed; top: 2.7vw; right: 21vw; width: 3.6vw; min-width: 40px; transition: transform .2s; }
+    .open:hover { transform: scale(1.1); }
+    .open img { display: block; width: 100%; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 50%)); }
+
+    /* 홍이 창 */
+    .window { position: fixed; right: 24px; bottom: 24px; width: 375px; height: min(760px, 100vh - 5.5vw - 32px); border: 0; border-radius: 36px; box-shadow: 0 12px 40px rgb(0 0 0 / 40%); }
+
+    .demo-note { position: fixed; left: 16px; bottom: 16px; padding: 6px 12px; border-radius: 8px; background: rgb(0 0 0 / 70%); color: #fff; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <img class="school" id="school" src="assets/school-home.jpg" alt="홍익대학교 홈페이지 화면">
+
+  <button class="open" id="open" type="button" aria-label="홍이 열기" aria-expanded="false">
+    <img src="assets/logo.svg" alt="">
+  </button>
+
+  <iframe class="window" id="window" title="홍이" hidden></iframe>
+
+  <p class="demo-note">시연용 화면 · 학교 공식 서비스가 아닙니다</p>
+
+  <script>
+    const button = document.getElementById("open");
+    const hongi = document.getElementById("window");
+
+    // 닫아도 대화는 그대로 남는다. 숨기기만 하고 지우지 않기 때문이다.
+    function toggle() {
+      if (!hongi.src) hongi.src = "index.html";  // 처음 열 때 불러와야 5초 안내가 그때부터 보인다
+      hongi.hidden = !hongi.hidden;
+      button.setAttribute("aria-expanded", String(!hongi.hidden));
+      button.setAttribute("aria-label", hongi.hidden ? "홍이 열기" : "홍이 닫기");
+    }
+    button.addEventListener("click", toggle);
+
+    // 홍이 첫 화면에서 뒤로 가기를 누르면 이 페이지를 벗어나지 않고 창만 닫는다.
+    hongi.addEventListener("load", () => {
+      const page = hongi.contentDocument;
+      page.addEventListener("click", (event) => {
+        if (!event.target.closest("#back") || page.getElementById("home").hidden) return;
+        event.stopPropagation();
+        toggle();
+      }, true);  // true: 홍이의 뒤로 가기보다 먼저 실행한다
+    });
+
+    // 배경 사진이 없으면 깨진 그림 대신 단색 배경만 보인다.
+    const school = document.getElementById("school");
+    const hideSchool = () => { school.hidden = true; };
+    school.addEventListener("error", hideSchool);
+    if (school.complete && !school.naturalWidth) hideSchool();
+  </script>
+</body>
+</html>
