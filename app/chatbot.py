@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.config import OPENAI_API_KEY, OPENAI_MODEL, REASONING_EFFORT
 from app.db import connect
-from app.hrdk import get_exam_info, make_hrdk_cards
+from app.hrdk import QNET_URL, get_exam_info, make_hrdk_cards, search_certificates
 from app.mcp_config import HRDK_QUAL_ENABLED
 from app.prompts import make_instructions
 from app.rag import list_open_benefits, search_campus_benefits
@@ -91,6 +91,29 @@ EXAM_TOOL = {
         "additionalProperties": False,
     },
 }
+CERTIFICATE_TOOL = {
+    "type": "function",
+    "name": "search_certificates",
+    "description": "전공이나 분야와 관련된 국가자격증에 어떤 것이 있는지 HRDK에서 찾는다. "
+    "'컴퓨터공학과 관련 자격증 알려줘', '디자인 자격증 뭐 있어?'처럼 자격증을 추천받고 싶을 때 쓴다.",
+    "strict": True,
+    "parameters": {
+        "type": "object",
+        "properties": {
+            # HRDK는 자격증 이름과 직무 분야에서 이 낱말을 찾는다.
+            "keywords": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "찾을 직무 분야 1~2개. 정보통신, 디자인, 예술, 경영, 화학, 환경, 안전관리, "
+                "전기, 기계, 재료, 식품, 섬유, 농림어업, 스포츠, 관광 중에서 고른다. "
+                "건설 분야는 종목이 많으므로 '건축', '토목', '조경'처럼 좁혀서 쓴다. "
+                "예: 컴퓨터공학은 ['정보통신'], 디자인은 ['디자인'], 바이오화학은 ['화학', '바이오']",
+            },
+        },
+        "required": ["keywords"],
+        "additionalProperties": False,
+    },
+}
 WEB_TOOLS = [
     {
         "type": "function",
@@ -157,7 +180,7 @@ WEB_TOOLS = [
 ]
 TOOLS += WEB_TOOLS
 if HRDK_QUAL_ENABLED:
-    TOOLS.append(EXAM_TOOL)
+    TOOLS += [EXAM_TOOL, CERTIFICATE_TOOL]
 
 # 대화별로 기억할 내용. 서버를 다시 시작하면 지워진다.
 # 예: {"대화 번호": {"response_id": "resp_...", "found": {"공지 id": 검색 결과}}}
@@ -197,6 +220,16 @@ def run_tool(name, arguments, found, collected):
     if name == "get_exam_info":
         results = get_exam_info(args["exam_name"], args["items"])
         collected["exams"].append(results)
+        return json.dumps(results, ensure_ascii=False)
+
+    if name == "search_certificates":
+        results = search_certificates(args["keywords"])
+        if results is None:
+            return "HRDK 서버에 연결하지 못했습니다."
+        if results:
+            source = make_source("hrdk_official", "국가자격증 종목 정보", QNET_URL)
+            if source not in collected["hrdk_sources"]:
+                collected["hrdk_sources"].append(source)
         return json.dumps(results, ensure_ascii=False)
 
     if name == "search_web":
@@ -332,7 +365,7 @@ def chat(message, session_id=None):
     session = sessions.get(session_id, {"response_id": None, "found": {}})
     found = dict(session["found"])  # 앞에서 찾은 공지도 이어서 쓸 수 있게 복사한다
 
-    collected = {"exams": [], "web_sources": [], "cost_cards": []}
+    collected = {"exams": [], "hrdk_sources": [], "web_sources": [], "cost_cards": []}
     response, called_tools = ask_model(message, session["response_id"], found, collected)
     model_answer = response.output_parsed
     sessions[session_id] = {"response_id": response.id, "found": found}
@@ -377,7 +410,7 @@ def chat(message, session_id=None):
         cost_cards=cost_cards + collected["cost_cards"],
         exam_cards=exam_cards,
         dday_badges=dday_badges,
-        sources=school_sources + hrdk_sources + collected["web_sources"],
+        sources=school_sources + collected["hrdk_sources"] + hrdk_sources + collected["web_sources"],
         quick_actions=model_answer.quick_actions,
         called_tools=called_tools,
     )
