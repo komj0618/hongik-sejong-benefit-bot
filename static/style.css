@@ -227,6 +227,13 @@ button.card:hover { box-shadow: var(--shadow); }
 .is-closed { background: var(--color-frost); }
 .is-closed .card-title, .is-closed .card-summary { color: var(--color-subtext); }
 
+/* 곧 열릴 수 있는 혜택: 답변 아래에서 작은 카드를 옆으로 밀어서 본다. 양옆은 채팅 여백(20px)까지 쓴다 */
+.upcoming { margin-top: 16px; }
+.upcoming h2 { color: var(--color-ink); font-size: 16px; font-weight: 600; }
+.upcoming p { color: var(--color-ink); font-size: 12px; }
+.upcoming-cards { display: flex; gap: 8px; margin: 8px -20px 0; padding: 0 20px; overflow-x: auto; scrollbar-width: none; }
+.upcoming-cards .card { width: 200px; align-content: start; }
+
 .check-note { padding: 8px 10px; border-radius: var(--round-box); background: var(--color-warning-bg); font-size: 13px; font-weight: 600; }
 
 /* 응시료 */
