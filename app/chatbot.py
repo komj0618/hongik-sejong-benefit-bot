@@ -182,6 +182,13 @@ TOOLS += WEB_TOOLS
 if HRDK_QUAL_ENABLED:
     TOOLS += [EXAM_TOOL, CERTIFICATE_TOOL]
 
+# 첫 화면의 자격증 버튼을 누르면 어떤 자격증인지 먼저 묻는다.
+# 모델에게 맡겼더니 묻지 않고 정보처리기사로 답할 때가 있어서 Python이 묻는다.
+# 왼쪽은 static/index.html의 data-prompt와 같아야 한다.
+ASK_NAME_FIRST = {"자격증 응시료 알려줘": "응시료", "자격증 합격률 알려줘": "합격률"}
+ASK_NAME = "어떤 자격증에 대한 정보가 필요하신가요?"
+EXAMPLE_CERTIFICATES = ["정보처리기사", "전기기사", "시각디자인기사"]
+
 # 대화별로 기억할 내용. 서버를 다시 시작하면 지워진다.
 # 예: {"대화 번호": {"response_id": "resp_...", "found": {"공지 id": 검색 결과}}}
 sessions = {}
@@ -355,6 +362,20 @@ def save_log(question, result, response_ms):
 # ─────────────────────────────────────────────
 # 4. 전체 흐름
 # ─────────────────────────────────────────────
+def ask_certificate_name(message, session_id, session):
+    """어떤 자격증인지 되묻는다. 다음 답에서 쓸 수 있게 학생이 물은 말을 기억한다."""
+    sessions[session_id] = {**session, "asked": message}
+    topic = ASK_NAME_FIRST[message]
+    return ChatResponse(
+        session_id=session_id,
+        response_id=session["response_id"] or "",
+        answer=ASK_NAME,
+        quick_actions=[
+            QuickAction(label=name, prompt=f"{name} {topic} 알려줘") for name in EXAMPLE_CERTIFICATES
+        ],
+    )
+
+
 def chat(message, session_id=None):
     """질문 하나에 답한다."""
     start = time.time()
@@ -365,8 +386,18 @@ def chat(message, session_id=None):
     session = sessions.get(session_id, {"response_id": None, "found": {}})
     found = dict(session["found"])  # 앞에서 찾은 공지도 이어서 쓸 수 있게 복사한다
 
+    if message in ASK_NAME_FIRST:
+        result = ask_certificate_name(message, session_id, session)
+        save_log(message, result, round((time.time() - start) * 1000))
+        return result
+
+    # 바로 앞에서 되물었으면, "전기기사"처럼 이름만 답해도 알아듣게 앞의 대화를 붙여 보낸다.
+    question = message
+    if "asked" in session:
+        question = f'(학생이 "{session["asked"]}"라고 물어서 홍이가 "{ASK_NAME}"라고 되물었다.)\n학생의 답: {message}'
+
     collected = {"exams": [], "hrdk_sources": [], "web_sources": [], "cost_cards": []}
-    response, called_tools = ask_model(message, session["response_id"], found, collected)
+    response, called_tools = ask_model(question, session["response_id"], found, collected)
     model_answer = response.output_parsed
     sessions[session_id] = {"response_id": response.id, "found": found}
 
