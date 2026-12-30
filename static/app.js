@@ -269,7 +269,8 @@ async function requestAnswer(message) {
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session_id: sessionId, message }),
+    // 내 정보가 있으면 학과도 보낸다. 자격증 버튼을 전공에 맞게 보여 주는 데 쓴다.
+    body: JSON.stringify({ session_id: sessionId, message, department: readProfile()?.department }),
   });
   if (!response.ok) throw new Error(`서버 오류 ${response.status}`);
   return response.json();

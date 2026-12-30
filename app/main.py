@@ -23,7 +23,7 @@ def chat_api(req: ChatRequest):
     if not message:
         return JSONResponse(status_code=400, content={"error": "질문을 입력해 주세요."})
     try:
-        return chat(message, req.session_id)
+        return chat(message, req.session_id, req.department)
     except Exception as e:
         # 자세한 원인은 서버에만 남기고, 화면에는 안내 문구만 보낸다.
         print(f"[답변 실패] {type(e).__name__}: {e}")
