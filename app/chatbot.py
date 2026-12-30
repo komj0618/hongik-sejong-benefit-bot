@@ -1,6 +1,7 @@
 """챗봇: 질문 → 도구 호출(검색) → 답변 → 화면에 보낼 카드 만들기."""
 
 import json
+import re
 import time
 import uuid
 from typing import Literal
@@ -8,6 +9,7 @@ from typing import Literal
 from openai import OpenAI
 from pydantic import BaseModel
 
+from app.certificates import choose_certificates
 from app.config import OPENAI_API_KEY, OPENAI_MODEL, REASONING_EFFORT
 from app.db import connect
 from app.hrdk import QNET_URL, get_exam_info, make_hrdk_cards, search_certificates
@@ -80,7 +82,8 @@ TOOLS = [
 EXAM_TOOL = {
     "type": "function",
     "name": "get_exam_info",
-    "description": "국가자격증의 정식 응시료, 시험 일정, 합격률을 HRDK에서 조회한다.",
+    "description": "국가자격증의 정식 응시료, 시험 일정, 합격률을 HRDK에서 조회한다. "
+    "세무사, 감정평가사, 손해평가사, 물류관리사 같은 전문자격도 여기에 있다.",
     "strict": True,
     "parameters": {
         "type": "object",
@@ -195,7 +198,6 @@ if HRDK_QUAL_ENABLED:
 # 왼쪽은 static/index.html의 data-prompt와 같아야 한다.
 ASK_NAME_FIRST = {"자격증 응시료 알려줘": "응시료", "자격증 합격률 알려줘": "합격률"}
 ASK_NAME = "어떤 자격증에 대한 정보가 필요하신가요?"
-EXAMPLE_CERTIFICATES = ["정보처리기사", "전기기사", "시각디자인기사"]
 
 # 곧 열릴 수 있는 혜택을 주제별로 고를 때, 제목과 혜택에서 찾을 말
 TOPIC_WORDS = {
@@ -377,7 +379,7 @@ def save_log(question, result, response_ms):
 # ─────────────────────────────────────────────
 # 4. 전체 흐름
 # ─────────────────────────────────────────────
-def ask_certificate_name(message, session_id, session):
+def ask_certificate_name(message, session_id, session, department):
     """어떤 자격증인지 되묻는다. 다음 답에서 쓸 수 있게 학생이 물은 말을 기억한다."""
     sessions[session_id] = {**session, "asked": message}
     topic = ASK_NAME_FIRST[message]
@@ -386,7 +388,8 @@ def ask_certificate_name(message, session_id, session):
         response_id=session["response_id"] or "",
         answer=ASK_NAME,
         quick_actions=[
-            QuickAction(label=name, prompt=f"{name} {topic} 알려줘") for name in EXAMPLE_CERTIFICATES
+            QuickAction(label=name, prompt=f"{name} {topic} 알려줘")
+            for name in choose_certificates(department, topic)
         ],
     )
 
@@ -410,7 +413,7 @@ def find_upcoming(topic):
     return picked
 
 
-def chat(message, session_id=None):
+def chat(message, session_id=None, department=None):
     """질문 하나에 답한다."""
     start = time.time()
 
@@ -421,7 +424,7 @@ def chat(message, session_id=None):
     found = dict(session["found"])  # 앞에서 찾은 공지도 이어서 쓸 수 있게 복사한다
 
     if message in ASK_NAME_FIRST:
-        result = ask_certificate_name(message, session_id, session)
+        result = ask_certificate_name(message, session_id, session, department)
         save_log(message, result, round((time.time() - start) * 1000))
         return result
 
@@ -473,8 +476,10 @@ def chat(message, session_id=None):
         cost_cards, exam_cards, hrdk_sources = [], [], []
     school_sources = [make_source("school_rag", card.title, card.source_url) for card in cards]
 
+    # 웹 검색 답변에 가끔 섞이는 출처 기호를 지운다. 출처는 카드 아래에 링크로 따로 보여 준다.
+    answer = re.sub(r"\s*\ue200.*?\ue201", "", model_answer.answer)
+
     # 모델이 세종 확인 문구를 빠뜨리면 여기서 붙인다.
-    answer = model_answer.answer
     check_titles = [card.title for card in cards if found[card.id]["sejong_check_required"]]
     if check_titles and SEJONG_NOTICE not in answer:
         answer += f"\n\n**{', '.join(check_titles)}**: {SEJONG_NOTICE}"

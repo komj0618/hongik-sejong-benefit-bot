@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 class ChatRequest(BaseModel):
     session_id: str | None = None  # 첫 질문은 null
     message: str = Field(min_length=1, max_length=1000)
+    department: str | None = Field(default=None, max_length=30)  # 자격증 버튼을 고를 때만 쓴다
 
 
 # ─────────────────────────────────────────────
