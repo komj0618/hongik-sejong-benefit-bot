@@ -288,7 +288,7 @@ async function load(turn, message) {
 // ─────────────────────────────────────────────
 // 6. 맞춤 혜택: 메뉴에서 내 정보를 고르면 홍이가 먼저 말을 건다
 // ─────────────────────────────────────────────
-const MAX_FOR_YOU = 3;     // 처음에 보여줄 맞춤 혜택 수
+const TIP_TIME = 5000;     // 메뉴 안내를 보여줄 시간 (5초). 바꾸면 style.css의 .menu-tip도 고친다
 const HELLO_NEXT = $("hello-next").innerHTML;  // 내 정보가 없을 때의 인사말
 
 // 내 정보는 서버가 아니라 이 브라우저에만 저장한다.
@@ -308,20 +308,19 @@ async function requestRecommend(profile) {
 }
 
 function forYouCard(item, dday) {
-  const { card, reason, check } = item;
-  const tag = item.department_match ? " · 내 학과" : item.interest_match ? " · 관심 분야" : "";
+  const { card, reason } = item;
   const node = element(`
     <button type="button" class="card">
       <span class="card-top">
-        <span class="card-label">${safe(CATEGORY[card.category] || card.category)}${tag}</span>
+        <span class="card-label">${safe(CATEGORY[card.category] || card.category)}</span>
         <span class="card-info">
           ${statusBadge(card, dday)}
           <svg class="card-open" viewBox="0 0 24 24" role="img" aria-label="자세히 보기"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
         </span>
       </span>
-      <span class="card-title">${safe(card.title)}</span>
-      <span class="card-summary">${safe(reason)}</span>
-      ${check ? `<span class="card-date">확인할 조건: ${safe(check)}</span>` : ""}
+      <span class="card-title card-clamp">${safe(card.title)}</span>
+      <span class="card-summary card-clamp">${safe(reason)}</span>
+      <span class="card-date">${day(card.deadline)} 마감</span>
       ${sejongNote(card).replaceAll("<p", "<span").replaceAll("</p>", "</span>")}
     </button>`);
   node.addEventListener("click", () => openDetail(card, dday));
@@ -346,16 +345,18 @@ function showForYou(data) {
   box.replaceChildren();
   box.hidden = data.benefits.length === 0;
   if (box.hidden) return;
-  box.append(element(`<h2>지금 놓치면 안 되는 혜택</h2>`));
-  const cards = data.benefits.map((item) =>
-    forYouCard(item, data.dday_badges.find((b) => b.benefit_id === item.card.id)));
-  box.append(...cards.slice(0, MAX_FOR_YOU));
-  const rest = cards.slice(MAX_FOR_YOU);
-  if (rest.length) {
-    const more = actionButton(`${rest.length}개 더 보기`, () => { more.replaceWith(...rest); rest[0].focus(); });
-    box.append(more);
-  }
+  data.benefits.forEach((item) =>
+    box.append(forYouCard(item, data.dday_badges.find((b) => b.benefit_id === item.card.id))));
+  box.scrollLeft = 0;
 }
+
+// PC에서는 마우스 휠로도 카드를 옆으로 넘긴다. 끝까지 넘기면 화면이 위아래로 움직인다.
+$("for-you").addEventListener("wheel", (event) => {
+  const box = $("for-you");
+  const before = box.scrollLeft;
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) box.scrollLeft += event.deltaY;
+  if (box.scrollLeft !== before) event.preventDefault();
+}, { passive: false });
 
 async function loadForYou(profile) {
   recommendCount += 1;
@@ -446,4 +447,9 @@ window.addEventListener("popstate", (event) => {
 
 history.replaceState({ screen: "home" }, "");
 // 저장된 정보가 있으면 접속하자마자 맞춤 혜택을 먼저 알려준다.
-if (readProfile()) loadForYou(readProfile());
+if (readProfile()) {
+  loadForYou(readProfile());
+} else {  // 아직 고르지 않았으면 메뉴 아래에 안내를 잠깐 보여준다.
+  $("menu-tip").hidden = false;
+  setTimeout(() => { $("menu-tip").hidden = true; }, TIP_TIME);
+}

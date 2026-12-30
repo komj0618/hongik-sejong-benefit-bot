@@ -75,12 +75,13 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   background: var(--gradient-chat);
 }
 
-.screen { flex: 1; min-height: 0; overflow-y: auto; padding: 16px var(--side) 24px; }
+.screen { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 16px var(--side) 24px; }  /* 스크롤은 되고 막대만 숨긴다 */
 
 /* ─────────────────────────────────────────────
    3. 위쪽 바와 입력창
    ───────────────────────────────────────────── */
 .topbar {
+  position: relative;
   display: flex;
   align-items: center;
   padding: calc(6px + env(safe-area-inset-top)) 14px 6px;
@@ -92,6 +93,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .topbar-logo { width: 48px; height: 24px; margin: 0 auto; }
 .topbar-menu { margin-left: auto; }
 .topbar-logo + .topbar-menu { margin-left: 0; }
+
+/* 메뉴 아래 안내: 5초 뒤 app.js가 숨긴다. 사라지기 직전에 흐려진다 */
+.menu-tip { position: absolute; z-index: 1; top: calc(100% - 4px); right: 20px; padding: 8px 10px; border-radius: 8px 0 8px 8px; background: var(--color-primary); color: var(--color-card); font-size: 12px; font-weight: 600; line-height: 1.4; animation: tip-out .4s 4.6s forwards; }
+.app:not(:has(#home:not([hidden]))) .menu-tip { display: none; }
+@keyframes tip-out { to { opacity: 0; } }
 
 .composer {
   display: flex;
@@ -132,13 +138,14 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .home-title { font-size: 25px; font-weight: 500; line-height: 1.5; letter-spacing: -0.04em; }
 .home-title strong { font-weight: 700; }
 
-/* 맞춤 혜택: 추천 카드. 인사말이 밝은 위쪽으로 올라가므로 글자를 진하게 한다 */
-.for-you { display: grid; flex: none; gap: 8px; margin-top: 20px; padding: 0 20px; color: var(--color-ink); }
-.for-you h2 { padding: 0 12px; font-size: 16px; font-weight: 700; }
-.home:has(#for-you:not([hidden])) .greeting { margin-top: 0; color: var(--color-ink); }
-.home:has(#for-you:not([hidden])) .home-title { font-size: 21px; }
+/* 맞춤 혜택: 작은 카드를 옆으로 밀어서 본다 */
+.for-you { display: flex; flex: none; gap: 13px; margin-top: 12px; padding: 0 26px; overflow-x: auto; scrollbar-width: none; color: var(--color-text); }
+.for-you .card { width: 200px; align-content: start; }
+.home:has(#for-you:not([hidden])) .greeting { margin-top: 24px; }
+.home:has(#for-you:not([hidden])) .home-title { font-size: 16px; }
 
-.chip-list { display: grid; justify-items: center; gap: 8px; margin-top: 48px; }
+.chip-list { display: grid; justify-items: center; gap: 8px; margin: 48px 0 auto; }
+.home:has(#for-you:not([hidden])) .chip-list { margin-top: auto; padding-top: 32px; }
 .chip-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .chip {
   padding: 12px 16px;
@@ -152,19 +159,6 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   white-space: nowrap;
 }
 
-/* 옆으로 밀어서 보는 질문 예시 */
-.suggestion-list { display: flex; flex: none; gap: 8px; margin-top: auto; padding: 48px 20px 0; overflow-x: auto; scrollbar-width: none; }
-.suggestion {
-  flex: none;
-  padding: 12px;
-  border: 1px solid var(--color-glass);
-  border-radius: var(--round-small);
-  color: var(--color-background);
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-}
 .home :focus-visible { outline-color: var(--color-secondary); }
 
 /* 키보드가 올라와 화면이 낮아지면: 인사말은 위로, 버튼은 한 줄로 (피그마의 키보드 시안) */
@@ -172,7 +166,6 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   .greeting { margin-top: 0; }
   .chip-list { display: flex; flex: none; justify-content: flex-start; margin-top: 24px; padding: 0 20px; overflow-x: auto; scrollbar-width: none; }
   .chip-row { flex: none; flex-wrap: nowrap; }
-  .suggestion-list { padding-top: 24px; }
 }
 
 /* ─────────────────────────────────────────────

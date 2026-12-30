@@ -20,6 +20,8 @@
       <button class="icon-button topbar-menu" id="menu" type="button" aria-label="내 정보 수정">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg>
       </button>
+      <!-- 내 정보가 없을 때 처음 5초 동안만 보이는 안내 -->
+      <p class="menu-tip" id="menu-tip" role="status" hidden>내 맞춤 정보를 입력하면 딱 맞는 혜택을 알려줘요</p>
     </header>
 
     <!-- 화면 1. 메인 -->
@@ -30,9 +32,10 @@
       </div>
 
       <!-- 맞춤 혜택: 내 정보를 고르면 app.js가 추천 카드를 채운다 -->
-      <section class="for-you" id="for-you" aria-live="polite" hidden></section>
+      <section class="for-you" id="for-you" aria-label="지금 놓치면 안 되는 혜택" aria-live="polite" hidden></section>
 
-      <!-- data-prompt: 누르면 홍이에게 보낼 질문. 위 두 줄은 교내 공지 검색, 마지막 줄은 외부 조회(HRDK, 웹 검색) -->
+      <!-- data-prompt: 누르면 홍이에게 보낼 질문. 위 두 줄은 교내 공지 검색, 마지막 줄은 외부 조회(HRDK, 웹 검색).
+           자격증 응시료와 합격률은 홍이가 어떤 자격증인지 먼저 묻는다 (app/chatbot.py의 ASK_NAME_FIRST) -->
       <div class="chip-list">
         <div class="chip-row">
           <button class="chip" type="button" data-prompt="지금 신청할 수 있는 장학금 있어?">교내 장학금</button>
@@ -44,15 +47,10 @@
           <button class="chip" type="button" data-prompt="학생이 이용할 수 있는 학교 시설 알려줘">학교 시설</button>
         </div>
         <div class="chip-row">
-          <button class="chip" type="button" data-prompt="정보처리기사 응시료 알려줘">자격증 응시료</button>
-          <button class="chip" type="button" data-prompt="정보처리기사 합격률 알려줘">자격증 합격률</button>
+          <button class="chip" type="button" data-prompt="자격증 응시료 알려줘">자격증 응시료</button>
+          <button class="chip" type="button" data-prompt="자격증 합격률 알려줘">자격증 합격률</button>
           <button class="chip" type="button" data-prompt="청년 국가기술자격 응시료 지원 알려줘">청년 지원</button>
         </div>
-      </div>
-
-      <div class="suggestion-list">
-        <button class="suggestion" type="button" data-prompt="토익 시험 응시료 지원받을 수 있어?">토익 시험 응시료 지원받을 수 있어?</button>
-        <button class="suggestion" type="button" data-prompt="정보처리기사 응시료랑 일정 알려줘">정보처리기사 응시료랑 일정 알려줘</button>
       </div>
     </main>
 
