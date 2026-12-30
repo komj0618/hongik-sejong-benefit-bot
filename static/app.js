@@ -62,6 +62,15 @@ function element(html) {
   return box.content.firstElementChild;
 }
 
+// PC에서는 마우스 휠로도 카드를 옆으로 넘긴다. 끝까지 넘기면 화면이 위아래로 움직인다.
+function slideByWheel(box) {
+  box.addEventListener("wheel", (event) => {
+    const before = box.scrollLeft;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) box.scrollLeft += event.deltaY;
+    if (box.scrollLeft !== before) event.preventDefault();
+  }, { passive: false });
+}
+
 // ─────────────────────────────────────────────
 // 3. 부품: 데이터를 받아 카드 모양으로 만든다
 // ─────────────────────────────────────────────
@@ -101,6 +110,34 @@ function benefitCard(card, dday) {
       ${sejongNote(card).replaceAll("<p", "<span").replaceAll("</p>", "</span>")}
     </button>`);
   node.addEventListener("click", () => openDetail(card, dday));
+  return node;
+}
+
+// 지난 공지로 예상한 혜택. 지금 신청할 수 있는 카드와 헷갈리지 않게 작은 카드로 옆에 늘어놓는다.
+function upcomingList(items) {
+  const node = element(`
+    <section class="upcoming">
+      <h2>곧 열릴 수 있는 혜택</h2>
+      <p>지난 일정으로 예상한 시기예요. 확정된 일정이 아니에요.</p>
+      <div class="upcoming-cards"></div>
+    </section>`);
+  const box = node.querySelector(".upcoming-cards");
+  for (const { card, expected_month } of items) {
+    const button = element(`
+      <button type="button" class="card">
+        <span class="card-top">
+          <span class="card-label">${safe(CATEGORY[card.category] || card.category)}</span>
+          <span class="badge badge-check">${safe(expected_month)}월쯤 예상</span>
+        </span>
+        <span class="card-title card-clamp">${safe(card.title)}</span>
+        <span class="card-summary card-clamp">${safe(card.benefit)}</span>
+        <span class="card-date">지난 마감 ${day(card.deadline)}</span>
+        ${sejongNote(card).replaceAll("<p", "<span").replaceAll("</p>", "</span>")}
+      </button>`);
+    button.addEventListener("click", () => openDetail(card));
+    box.append(button);
+  }
+  slideByWheel(box);
   return node;
 }
 
@@ -170,6 +207,7 @@ function showAnswer(reply, data) {
   for (const card of data.benefit_cards) {
     reply.append(benefitCard(card, data.dday_badges.find((b) => b.benefit_id === card.id)));
   }
+  if (data.upcoming_benefits?.length) reply.append(upcomingList(data.upcoming_benefits));
   data.cost_cards.forEach((card) => reply.append(costCard(card)));
   data.exam_cards.forEach((card) => reply.append(examCard(card)));
   if (data.chart_image) {
@@ -350,13 +388,7 @@ function showForYou(data) {
   box.scrollLeft = 0;
 }
 
-// PC에서는 마우스 휠로도 카드를 옆으로 넘긴다. 끝까지 넘기면 화면이 위아래로 움직인다.
-$("for-you").addEventListener("wheel", (event) => {
-  const box = $("for-you");
-  const before = box.scrollLeft;
-  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) box.scrollLeft += event.deltaY;
-  if (box.scrollLeft !== before) event.preventDefault();
-}, { passive: false });
+slideByWheel($("for-you"));
 
 async function loadForYou(profile) {
   recommendCount += 1;

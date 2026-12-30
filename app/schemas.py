@@ -82,6 +82,13 @@ class DdayBadge(BaseModel):
     d_day: int = Field(ge=0)  # 0 = 오늘 마감
 
 
+class UpcomingBenefit(BaseModel):
+    """지난 일정으로 보아 곧 다시 열릴 수 있는 혜택. 확정된 일정이 아니다."""
+
+    card: BenefitCard  # 지난 공지
+    expected_month: int  # 예상하는 달. 예: 3
+
+
 class Source(BaseModel):
     """출처 배지. make_source()로 만든다."""
 
@@ -104,6 +111,7 @@ class ChatResponse(BaseModel):
     response_id: str
     answer: str
     benefit_cards: list[BenefitCard] = []
+    upcoming_benefits: list[UpcomingBenefit] = []  # 질문과 관련 있는 것만, 예상 시기 순서
     cost_cards: list[CostCard] = []
     exam_cards: list[ExamCard] = []
     dday_badges: list[DdayBadge] = []

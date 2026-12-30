@@ -3,6 +3,7 @@
 import json
 import time
 import uuid
+from typing import Literal
 
 from openai import OpenAI
 from pydantic import BaseModel
@@ -12,8 +13,15 @@ from app.db import connect
 from app.hrdk import QNET_URL, get_exam_info, make_hrdk_cards, search_certificates
 from app.mcp_config import HRDK_QUAL_ENABLED
 from app.prompts import make_instructions
-from app.rag import list_open_benefits, search_campus_benefits
-from app.schemas import ChatResponse, DdayBadge, QuickAction, make_cost_card, make_source
+from app.rag import list_open_benefits, list_upcoming_benefits, search_campus_benefits
+from app.schemas import (
+    ChatResponse,
+    DdayBadge,
+    QuickAction,
+    UpcomingBenefit,
+    make_cost_card,
+    make_source,
+)
 from app.web_search import is_found_amount, search_web
 
 MAX_TOOL_ROUNDS = 3  # 도구를 끝없이 부르지 않게 막는다
@@ -189,6 +197,12 @@ ASK_NAME_FIRST = {"자격증 응시료 알려줘": "응시료", "자격증 합�
 ASK_NAME = "어떤 자격증에 대한 정보가 필요하신가요?"
 EXAMPLE_CERTIFICATES = ["정보처리기사", "전기기사", "시각디자인기사"]
 
+# 곧 열릴 수 있는 혜택을 주제별로 고를 때, 제목과 혜택에서 찾을 말
+TOPIC_WORDS = {
+    "취업": ["취업", "채용", "임용", "인턴", "면접"],
+    "교육": ["교육", "특강", "강좌", "캠프", "Camp", "CAMP", "SCHOOL"],
+}
+
 # 대화별로 기억할 내용. 서버를 다시 시작하면 지워진다.
 # 예: {"대화 번호": {"response_id": "resp_...", "found": {"공지 id": 검색 결과}}}
 sessions = {}
@@ -199,6 +213,7 @@ class ModelAnswer(BaseModel):
 
     answer: str
     benefit_ids: list[str]
+    upcoming_topic: Literal["장학", "취업", "교육", "없음"]
     quick_actions: list[QuickAction]
 
 
@@ -376,6 +391,25 @@ def ask_certificate_name(message, session_id, session):
     )
 
 
+def find_upcoming(topic):
+    """질문의 주제와 맞는, 곧 다시 열릴 수 있는 혜택을 예상 시기 순서로 찾는다.
+
+    공지까지 모델이 고르게 했더니 같은 질문에도 나올 때와 안 나올 때가 있어서 Python이 고른다.
+    """
+    if topic == "없음":
+        return []
+    picked = []
+    for result in list_upcoming_benefits():
+        card = result["card"]
+        if topic == "장학":
+            matched = card.category == "교내_장학"
+        else:
+            matched = any(word in card.title + card.benefit for word in TOPIC_WORDS[topic])
+        if matched:
+            picked.append(UpcomingBenefit(card=card, expected_month=result["expected"].month))
+    return picked
+
+
 def chat(message, session_id=None):
     """질문 하나에 답한다."""
     start = time.time()
@@ -396,7 +430,12 @@ def chat(message, session_id=None):
     if "asked" in session:
         question = f'(학생이 "{session["asked"]}"라고 물어서 홍이가 "{ASK_NAME}"라고 되물었다.)\n학생의 답: {message}'
 
-    collected = {"exams": [], "hrdk_sources": [], "web_sources": [], "cost_cards": []}
+    collected = {
+        "exams": [],
+        "hrdk_sources": [],
+        "web_sources": [],
+        "cost_cards": [],
+    }
     response, called_tools = ask_model(question, session["response_id"], found, collected)
     model_answer = response.output_parsed
     sessions[session_id] = {"response_id": response.id, "found": found}
@@ -413,6 +452,13 @@ def chat(message, session_id=None):
         with_deadline.sort(key=lambda i: found[i]["d_day"])
         benefit_ids = with_deadline + without_deadline
     cards = [found[benefit_id]["card"] for benefit_id in benefit_ids]
+
+    # 곧 열릴 수 있는 혜택. 위 카드에 나온 공지는 뺀다.
+    upcoming_benefits = [
+        item
+        for item in find_upcoming(model_answer.upcoming_topic)
+        if item.card.id not in benefit_ids
+    ]
 
     dday_badges = []
     for card in cards:
@@ -438,6 +484,7 @@ def chat(message, session_id=None):
         response_id=response.id,
         answer=answer,
         benefit_cards=cards,
+        upcoming_benefits=upcoming_benefits,
         cost_cards=cost_cards + collected["cost_cards"],
         exam_cards=exam_cards,
         dday_badges=dday_badges,

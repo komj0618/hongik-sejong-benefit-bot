@@ -35,6 +35,8 @@ KEYWORD_WEIGHT = 0.2  # 글자 겹침 점수를 얼마나 반영할지
 CLOSED_MARGIN = 0.05  # 마감 공지가 이만큼 더 관련 있으면 "마감"으로 함께 보여준다
 UNRELATED_MARGIN = 0.10  # 이때 1위보다 이만큼 낮은 공지는 관련 없다고 보고 뺀다
 MAX_CLOSED = 2  # 함께 보여줄 마감 공지 수
+SAME_KIND = 0.6  # 제목이 이만큼 겹치면 학기만 다른 같은 종류의 공지로 본다
+UPCOMING_DAYS = 92  # 앞으로 약 3개월 안에 다시 열릴 수 있는 혜택까지 알려준다
 
 
 # ─────────────────────────────────────────────
@@ -99,8 +101,44 @@ def get_status(row, today):
     return "check_required", None
 
 
-def select_rows(rows, today):
+def is_same_kind(title_a, title_b):
+    """학기만 다른 같은 종류의 공지인지 제목으로 판단한다.
+
+    예: "2026-1 신용카드수수료 장학금"과 "[장학] 2025-2학기 신용카드수수료장학금 신청 안내"
+    """
+    for season in ["동계", "하계"]:  # 여름방학과 겨울방학 공지는 서로 다른 종류다
+        if (season in title_a) != (season in title_b):
+            return False
+    pieces = []
+    for title in [title_a, title_b]:
+        # 학기와 "신청 안내"처럼 어느 공지에나 있는 말은 빼고 비교한다.
+        title = re.sub(r"\d+|학년도|학기|세종캠퍼스|세종|신청|안내|선발|모집", " ", title)
+        pieces.append(two_letter_pieces(title))
+    either = pieces[0] | pieces[1]
+    return bool(either) and len(pieces[0] & pieces[1]) / len(either) >= SAME_KIND
+
+
+def keep_newest(closed):
+    """같은 종류의 마감 공지가 여러 개면 가장 최근 것만 남긴다. 순서는 그대로 둔다."""
+    newest_rows = []
+    for row in closed:
+        same_kind = [r for r in closed if is_same_kind(row["title"], r["title"])] or [row]
+        newest = max(same_kind, key=lambda r: r["deadline_date"])
+        if newest not in newest_rows:
+            # 가장 점수가 높은 공지를 대신하므로 점수도 이어받는다.
+            newest["score"] = max(newest["score"], row["score"])
+            newest_rows.append(newest)
+    return newest_rows
+
+
+def select_rows(rows, today, question=""):
     """점수가 높은 순서로 정렬된 공지 중 보여줄 것만 고른다."""
+    # 여름방학을 물었는데 겨울방학 공지가 나오지 않게 한다. 반대도 같다.
+    if "하계" in question or "여름" in question:
+        rows = [row for row in rows if "동계" not in row["title"]]
+    elif "동계" in question or "겨울" in question:
+        rows = [row for row in rows if "하계" not in row["title"]]
+
     available = []
     closed = []
     for row in rows:
@@ -111,6 +149,9 @@ def select_rows(rows, today):
             available.append(row)
 
     # 마감 공지는 신청 가능한 공지보다 뚜렷하게 더 관련 있을 때만 보여준다.
+    # "2025년 국가근로"처럼 연도를 콕 집어 물으면 지난 공지도 그대로 찾는다.
+    if not re.search(r"20\d\d", question):
+        closed = keep_newest(closed)
     closed = closed[:MAX_CLOSED]
     if available:
         best = available[0]["score"]
@@ -189,7 +230,7 @@ def search_campus_benefits(question, category=None, top_k=5, today=None):
     rows.sort(key=lambda row: row["score"], reverse=True)
 
     # ④ 마감 공지를 처리하고 상위 top_k건을 고른다.
-    return [make_result(row, today) for row in select_rows(rows, today)[:top_k]]
+    return [make_result(row, today) for row in select_rows(rows, today, question)[:top_k]]
 
 
 def list_open_benefits(category=None, today=None):
@@ -207,3 +248,44 @@ def list_open_benefits(category=None, today=None):
     with connect() as conn:
         rows = conn.execute(sql, params).fetchall()
     return [make_result(row, today) for row in rows]
+
+
+def next_same_day(day, today):
+    """지난 날짜와 월·일이 같은, 오늘 이후의 가장 가까운 날짜를 구한다."""
+    day_number = 28 if (day.month, day.day) == (2, 29) else day.day
+    next_day = date(today.year, day.month, day_number)
+    if next_day < today:
+        next_day = date(today.year + 1, day.month, day_number)
+    return next_day
+
+
+def list_upcoming_benefits(today=None):
+    """지난 공지의 마감일로, 곧 다시 열릴 수 있는 혜택을 예상 시기 순서로 돌려준다.
+
+    학교 혜택은 해마다 비슷한 때에 열린다. 다만 지난 일정일 뿐이므로 화면에서 확정이 아니라고 알린다.
+    """
+    today = today or date.today()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM campus_benefits WHERE deadline_date IS NOT NULL ORDER BY deadline_date DESC"
+        ).fetchall()
+    open_titles = [row["title"] for row in rows if row["deadline_date"] >= today]
+    closed = [row for row in rows if row["deadline_date"] < today]
+
+    picked = []
+    for row in closed:  # 최근 공지부터 본다
+        expected = next_same_day(row["deadline_date"], today)
+        if (expected - today).days > UPCOMING_DAYS:
+            continue
+        # 1년이 넘은 공지는 같은 종류가 두 번 이상 있었을 때만 쓴다. 한 번뿐인 행사일 수 있다.
+        same_kind = [r for r in closed if is_same_kind(row["title"], r["title"])]
+        if (today - row["deadline_date"]).days > 366 and len(same_kind) < 2:
+            continue
+        # 이미 신청을 받고 있거나, 더 최근 공지를 골랐으면 뺀다.
+        used_titles = open_titles + [item["title"] for item in picked]
+        if any(is_same_kind(row["title"], title) for title in used_titles):
+            continue
+        picked.append({**row, "expected": expected})
+
+    picked.sort(key=lambda item: item["expected"])
+    return [{**make_result(item, today), "expected": item["expected"]} for item in picked]
