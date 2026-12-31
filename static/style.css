@@ -135,8 +135,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .home { display: flex; flex-direction: column; padding: 16px 0 0; color: var(--color-secondary); }
 .greeting { margin-top: auto; padding: 0 32px; }
 .mascot { display: block; width: 90px; height: 45px; margin-bottom: 8px; }
-.home-title { color: var(--color-ink); font-size: 25px; font-weight: 500; line-height: 1.5; letter-spacing: -0.04em; }
+.home-title { color: var(--color-ink); font-size: 25px; font-weight: 600; line-height: 1.5; letter-spacing: -0.04em; }
 .home-title strong { font-weight: 700; }
+.home:has(#for-you[hidden]) .home-title { color: var(--color-secondary); font-weight: 500; }
+.home:has(#for-you[hidden]) .home-title strong { font-weight: 600; }
 
 /* 맞춤 혜택: 작은 카드를 옆으로 밀어서 본다 */
 .for-you { display: flex; flex: none; gap: 13px; margin-top: 12px; padding: 0 26px; overflow-x: auto; scrollbar-width: none; color: var(--color-text); }
@@ -154,7 +156,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   box-shadow: 0 2px 10px rgb(0 0 0 / 8%);
   color: var(--color-card);
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
 }
